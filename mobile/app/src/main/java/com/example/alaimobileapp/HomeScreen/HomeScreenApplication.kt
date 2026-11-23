@@ -2,101 +2,142 @@ package com.example.alaimobileapp.HomeScreen
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
-import com.example.alaimobileapp.Common.LoanStepper
 import com.example.alaimobileapp.Common.ScreenHeader
-import com.example.alaimobileapp.Common.StatCard
-import com.example.alaimobileapp.Common.formatEuro
-import com.example.alaimobileapp.Common.formatPercent
+import com.example.alaimobileapp.Data.LoanApplicationData
 
+/** Home when the borrower has at least one application: one card per application. */
 @Composable
 fun HomeScreenApplication(navController: NavHostController, viewModel: HomeViewModel = viewModel()) {
     val user by viewModel.user.collectAsState()
-    val application by viewModel.application.collectAsState()
+    val loans by viewModel.loans.collectAsState()
     val firstName = user?.name?.substringBefore(' ') ?: ""
-    val app = application
+    val count = loans.applications.size
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ScreenHeader("Hello, $firstName")
+        item {
+            ScreenHeader("Hello, $firstName", "Let's make a plan.")
+            Spacer(Modifier.height(8.dp))
+        }
 
-        if (app == null) {
-            Text("No application found.")
-            Button(onClick = { navController.navigate("LoanApplication") }) { Text("Start application") }
-        } else {
-            val a = app.assessment
-
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Loan Application Status", style = MaterialTheme.typography.labelLarge)
-                    Text(app.statusTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    LoanStepper(app.stepsDone)
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("Loan Value", formatEuro(a.loanAmount), Modifier.weight(1f))
-                StatCard("Property value", formatEuro(app.propertyValue), Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("LTV", formatPercent(a.ltv), Modifier.weight(1f), caption = "Loan-to-value")
-                StatCard("DTI", formatPercent(a.dti), Modifier.weight(1f), caption = "Debt-to-income")
-            }
-
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("AL-AI approval likelihood", style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        "${a.approvalLabel} (${a.approvalScore}%)",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    LinearProgressIndicator(
-                        progress = { a.approvalScore / 100f },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            Text("Quick Actions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(
-                    onClick = { navController.navigate("PropertyPriceChecker") },
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Text(
+                    "Your applications",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
-                ) { Text("Check Property Value", textAlign = TextAlign.Center) }
-                FilledTonalButton(
-                    onClick = { navController.navigate("MakePayment") },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Make Payment", textAlign = TextAlign.Center) }
+                )
+                Text(
+                    "$count active",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            Button(onClick = { navController.navigate("Status") }, modifier = Modifier.fillMaxWidth()) {
-                Text("View full status")
+        }
+
+        items(loans.applications, key = { it.id }) { app ->
+            ApplicationCard(app) {
+                viewModel.select(app.id)
+                navController.navigate("Status")
             }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = { navController.navigate("LoanApplication") },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("New application")
+            }
+        }
+
+        item {
+            QuickActionsSection(navController, hasApplications = true, modifier = Modifier.padding(top = 8.dp))
+        }
+    }
+}
+
+/** Loan name and approval likelihood; tapping opens it on the Application screen. */
+@Composable
+private fun ApplicationCard(app: LoanApplicationData, onClick: () -> Unit) {
+    val a = app.assessment
+    Card(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    app.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "Approval likelihood",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "${a.approvalLabel} · ${a.approvalScore}%",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (a.approvalScore >= 50) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error
+                )
+                LinearProgressIndicator(
+                    progress = { a.approvalScore / 100f },
+                    color = if (a.approvalScore >= 50) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error,
+                    trackColor = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open ${app.name}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

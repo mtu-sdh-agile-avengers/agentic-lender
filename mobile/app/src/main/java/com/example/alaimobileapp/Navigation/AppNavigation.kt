@@ -56,9 +56,9 @@ fun AppNavigation() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
 
-    val application by AppContainer.loans.application.collectAsState()
-    val homeRoute = if (application != null) "HomeScreenWithApplication" else "HomeScreenNoApplication"
-    val applicationRoute = if (application != null) "Status" else "LoanApplication"
+    val loans by AppContainer.loans.state.collectAsState()
+    val homeRoute = if (loans.hasApplications) "HomeScreenWithApplication" else "HomeScreenNoApplication"
+    val applicationRoute = if (loans.hasApplications) "Status" else "LoanApplication"
 
     // Hide the bottom bar while the keyboard is open (e.g. when typing in the broker chat).
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0

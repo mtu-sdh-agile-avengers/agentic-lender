@@ -14,11 +14,12 @@ import kotlinx.coroutines.launch
 
 class LoanViewModel : ViewModel() {
     private val repo = AppContainer.loans
-    val application = repo.application
+    val loans = repo.state
     val draftPropertyValue = repo.draftPropertyValue
 
     fun submit(data: LoanApplicationData) = repo.submit(data)
-    fun advanceDemo() = repo.advance()
+    fun select(id: Long) = repo.select(id)
+    fun advanceDemo(id: Long) = repo.advance(id)
 }
 
 data class PropertyUiState(

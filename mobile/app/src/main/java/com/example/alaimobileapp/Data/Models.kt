@@ -18,10 +18,13 @@ enum class PaymentKind(val title: String, val description: String, val amountEur
 }
 
 /**
- * The borrower's application and its lifecycle.
+ * One of the borrower's loan applications and its lifecycle.
  * stepsDone: 1 = Application, 2 = Verification, 3 = Review, 4 = Decision.
+ * id is assigned by the repository on submit; name is what the borrower called it.
  */
 data class LoanApplicationData(
+    val id: Long = 0,
+    val name: String = "",
     val annualIncome: Double,
     val monthlyDebt: Double,
     val deposit: Double,

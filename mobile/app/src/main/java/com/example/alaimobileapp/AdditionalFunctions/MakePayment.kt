@@ -43,10 +43,10 @@ import java.util.Locale
 
 @Composable
 fun PaymentScreen(navController: NavHostController, viewModel: PaymentViewModel = viewModel()) {
-    val application by viewModel.application.collectAsState()
+    val loans by viewModel.loansState.collectAsState()
     val history by viewModel.history.collectAsState()
     val state by viewModel.state.collectAsState()
-    val app = application
+    val app = loans.selected
 
     var selected by rememberSaveable { mutableStateOf(PaymentKind.VERIFICATION_FEE) }
     var holder by rememberSaveable { mutableStateOf("") }
@@ -62,6 +62,13 @@ fun PaymentScreen(navController: NavHostController, viewModel: PaymentViewModel 
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ScreenHeader("Make Payment", "Sandbox mode: no real money is taken.")
+        if (app != null) {
+            Text(
+                "For: ${app.name}" + if (loans.applications.size > 1) " (change it on the Application screen)" else "",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         if (app == null) {
             Text("Submit a loan application first, then you can pay the verification fee or fast-track your appraisal.")

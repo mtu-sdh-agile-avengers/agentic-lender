@@ -11,6 +11,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,23 +36,11 @@ import com.example.alaimobileapp.Data.LoanCalculator
 
 @Composable
 fun LoanApplicationScreen(navController: NavHostController, viewModel: LoanViewModel = viewModel()) {
-    val existing by viewModel.application.collectAsState()
+    val loans by viewModel.loans.collectAsState()
     val draftValue by viewModel.draftPropertyValue.collectAsState()
+    val defaultName = "Application ${loans.applications.size + 1}"
 
-    if (existing != null) {
-        Column(
-            Modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            ScreenHeader("Loan application")
-            Text("You already have an application in progress.")
-            Button(onClick = { navController.navigate("Status") }, modifier = Modifier.fillMaxWidth()) {
-                Text("View status")
-            }
-        }
-        return
-    }
-
+    var name by rememberSaveable { mutableStateOf("") }
     var income by rememberSaveable { mutableStateOf("") }
     var debt by rememberSaveable { mutableStateOf("") }
     var deposit by rememberSaveable { mutableStateOf("") }
@@ -92,7 +81,20 @@ fun LoanApplicationScreen(navController: NavHostController, viewModel: LoanViewM
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ScreenHeader("Loan application", "Tell us about your finances and the property.")
+        ScreenHeader(
+            if (loans.hasApplications) "New loan application" else "Loan application",
+            "Tell us about your finances and the property."
+        )
+
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it.take(40) },
+            label = { Text("Loan name") },
+            placeholder = { Text(defaultName) },
+            supportingText = { Text("e.g. First home, Holiday home. Leave blank for \"$defaultName\".") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         NumberField("Household annual gross income", income, { income = it }, prefix = "€", error = incomeError)
         NumberField("Existing debt repayments (per month)", debt, { debt = it }, prefix = "€")
@@ -120,6 +122,7 @@ fun LoanApplicationScreen(navController: NavHostController, viewModel: LoanViewM
                 if (valid) {
                     viewModel.submit(
                         LoanApplicationData(
+                            name = name,
                             annualIncome = incomeV!!,
                             monthlyDebt = debtV,
                             deposit = depositV!!,
@@ -127,9 +130,11 @@ fun LoanApplicationScreen(navController: NavHostController, viewModel: LoanViewM
                             propertyValue = valueV!!
                         )
                     )
+                    // Home (now listing applications) underneath, the new application on top
                     navController.navigate("HomeScreenWithApplication") {
-                        popUpTo("HomeScreenNoApplication") { inclusive = true }
+                        popUpTo(navController.graph.id) { inclusive = true }
                     }
+                    navController.navigate("Status")
                 }
             },
             modifier = Modifier.fillMaxWidth()

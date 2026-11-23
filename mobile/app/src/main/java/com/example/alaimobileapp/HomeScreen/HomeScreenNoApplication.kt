@@ -10,7 +10,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -49,21 +48,6 @@ fun HomeScreenNoApplication(navController: NavHostController, viewModel: HomeVie
             }
         }
 
-        Text("Quick Actions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-
-        OutlinedButton(
-            onClick = { navController.navigate("BorrowAmountEstimator") },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("How much can I borrow?") }
-
-        OutlinedButton(
-            onClick = { navController.navigate("PropertyPriceChecker") },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Check a property's fair price") }
-
-        OutlinedButton(
-            onClick = { navController.navigate("BrokerContact") },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Talk to a broker") }
+        QuickActionsSection(navController, hasApplications = false)
     }
 }

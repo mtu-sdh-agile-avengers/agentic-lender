@@ -35,7 +35,7 @@ class PaymentViewModel : ViewModel() {
     private val loans = AppContainer.loans
     private val payments = AppContainer.payments
 
-    val application = loans.application
+    val loansState = loans.state
     val history = payments.history
 
     private val _state = MutableStateFlow(PaymentUiState())
@@ -50,8 +50,10 @@ class PaymentViewModel : ViewModel() {
         viewModelScope.launch {
             _state.value = PaymentUiState(processing = true)
             val result = withContext(NonCancellable) {
+                // Payments apply to the application selected on the Application screen
+                val applicationId = loans.state.value.selected?.id
                 val r = payments.pay(kind, PaymentCard(number, expiry, cvc, holder))
-                if (r is PaymentResult.Success) loans.markPaid(kind)
+                if (r is PaymentResult.Success && applicationId != null) loans.markPaid(applicationId, kind)
                 r
             }
             _state.value = when (result) {

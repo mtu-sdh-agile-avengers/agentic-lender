@@ -1,6 +1,15 @@
 package com.example.alaimobileapp.Common
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -195,3 +204,115 @@ fun LoanStepper(stepsDone: Int, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** Stages of a loan application, in order. stepsDone = how many are complete. */
+val LOAN_STAGES = listOf("Application sent", "Documents verified", "Application review", "Lending decision")
+
+/**
+ * Vertical stage tracker (as in the wireframe): done stages get a tick, the current one
+ * is outlined, later ones are grey. [finalLabel] replaces "Pending" once all are done.
+ */
+@Composable
+fun StageTracker(stepsDone: Int, submittedOn: String, finalLabel: String, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth()) {
+        LOAN_STAGES.forEachIndexed { index, label ->
+            val done = index < stepsDone
+            val active = index == stepsDone
+            val note = when {
+                index == 0 -> submittedOn
+                index == LOAN_STAGES.lastIndex && done -> finalLabel
+                done -> "Done"
+                active -> "In progress"
+                else -> "Pending"
+            }
+            Row(Modifier.fillMaxWidth().height(StageRowHeight)) {
+                Column(Modifier.width(32.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(
+                        shape = CircleShape,
+                        color = when {
+                            done -> colors.primary
+                            active -> colors.secondaryContainer
+                            else -> colors.surfaceContainerLowest
+                        },
+                        border = when {
+                            done -> null
+                            active -> BorderStroke(2.dp, colors.primary)
+                            else -> BorderStroke(1.dp, colors.outlineVariant)
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (done) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = "$label done",
+                                    tint = colors.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Box(
+                                    Modifier
+                                        .size(6.dp)
+                                        .background(if (active) colors.primary else colors.outline, CircleShape)
+                                )
+                            }
+                        }
+                    }
+                    if (index < LOAN_STAGES.lastIndex) {
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .weight(1f)
+                                .background(if (done) colors.primary else colors.outlineVariant)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(16.dp))
+                Row(
+                    Modifier.weight(1f).padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) colors.primary else colors.onSurface
+                    )
+                    Text(note, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+private val StageRowHeight = 64.dp
+
+/** Pill in the application picker; the selected one is tinted like the wireframe. */
+@Composable
+fun ApplicationChip(name: String, caption: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    OutlinedCard(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.small,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = if (selected) colors.secondaryContainer else colors.surfaceContainerLowest
+        ),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.primaryContainer),
+        modifier = Modifier.widthIn(min = 140.dp, max = 220.dp)
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+            Text(caption, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+fun formatDate(millis: Long): String =
+    java.text.SimpleDateFormat("d MMM", Locale.UK).format(java.util.Date(millis))

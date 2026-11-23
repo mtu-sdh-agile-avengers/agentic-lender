@@ -37,43 +37,74 @@ object AppContainer {
 
 // ---------- Loans ----------
 
+/** All of the borrower's applications, and the one picked on the Application screen. */
+data class LoansState(
+    val applications: List<LoanApplicationData> = emptyList(),
+    val selectedId: Long? = null
+) {
+    /** The picked application, or the first one if none was picked. */
+    val selected: LoanApplicationData?
+        get() = applications.firstOrNull { it.id == selectedId } ?: applications.firstOrNull()
+
+    val hasApplications: Boolean get() = applications.isNotEmpty()
+}
+
 interface LoanRepository {
-    val application: StateFlow<LoanApplicationData?>
+    val state: StateFlow<LoansState>
     val draftPropertyValue: StateFlow<Double?>
-    fun submit(data: LoanApplicationData)
-    fun markPaid(kind: PaymentKind)
-    /** Demo only: moves the application to its next stage  */
-    fun advance()
+    /** Adds a new application (gets an id and, if blank, a name) and selects it. */
+    fun submit(data: LoanApplicationData): LoanApplicationData
+    fun select(id: Long)
+    fun markPaid(id: Long, kind: PaymentKind)
+    /** Demo only: moves an application to its next stage */
+    fun advance(id: Long)
     fun setDraftPropertyValue(value: Double?)
     fun clear()
 }
 
-/** TODO: replace with Firestore / backend that holds the real digital loan note. */
+/** TODO: replace with Firestore / backend that holds the real digital loan notes. */
 class FakeLoanRepository : LoanRepository {
-    private val _application = MutableStateFlow<LoanApplicationData?>(null)
-    override val application: StateFlow<LoanApplicationData?> = _application.asStateFlow()
+    private val _state = MutableStateFlow(LoansState())
+    override val state: StateFlow<LoansState> = _state.asStateFlow()
 
     private val _draft = MutableStateFlow<Double?>(null)
     override val draftPropertyValue: StateFlow<Double?> = _draft.asStateFlow()
 
-    override fun submit(data: LoanApplicationData) {
-        _application.value = data.copy(stepsDone = 1)
+    private val ids = AtomicLong(0)
+
+    override fun submit(data: LoanApplicationData): LoanApplicationData {
+        val id = ids.incrementAndGet()
+        var added = data
+        _state.update { s ->
+            added = data.copy(
+                id = id,
+                name = data.name.trim().ifBlank { "Application ${s.applications.size + 1}" },
+                stepsDone = 1
+            )
+            LoansState(s.applications + added, selectedId = id)
+        }
+        return added
     }
 
-    override fun markPaid(kind: PaymentKind) {
-        _application.update { app ->
-            when {
-                app == null -> null
-                kind == PaymentKind.VERIFICATION_FEE ->
-                    app.copy(verificationFeePaid = true, stepsDone = maxOf(app.stepsDone, 2))
-                else ->
-                    app.copy(fastTrackPaid = true, stepsDone = maxOf(app.stepsDone, 3))
-            }
+    override fun select(id: Long) {
+        _state.update { it.copy(selectedId = id) }
+    }
+
+    override fun markPaid(id: Long, kind: PaymentKind) = updateApplication(id) { app ->
+        when (kind) {
+            PaymentKind.VERIFICATION_FEE ->
+                app.copy(verificationFeePaid = true, stepsDone = maxOf(app.stepsDone, 2))
+            PaymentKind.FAST_TRACK ->
+                app.copy(fastTrackPaid = true, stepsDone = maxOf(app.stepsDone, 3))
         }
     }
 
-    override fun advance() {
-        _application.update { app -> app?.copy(stepsDone = (app.stepsDone + 1).coerceAtMost(4)) }
+    override fun advance(id: Long) = updateApplication(id) { app ->
+        app.copy(stepsDone = (app.stepsDone + 1).coerceAtMost(4))
+    }
+
+    private fun updateApplication(id: Long, change: (LoanApplicationData) -> LoanApplicationData) {
+        _state.update { s -> s.copy(applications = s.applications.map { if (it.id == id) change(it) else it }) }
     }
 
     override fun setDraftPropertyValue(value: Double?) {
@@ -81,7 +112,7 @@ class FakeLoanRepository : LoanRepository {
     }
 
     override fun clear() {
-        _application.value = null
+        _state.value = LoansState()
         _draft.value = null
     }
 }

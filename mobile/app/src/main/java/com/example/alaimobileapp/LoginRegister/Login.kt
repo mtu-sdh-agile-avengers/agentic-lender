@@ -35,7 +35,7 @@ import com.example.alaimobileapp.Data.AppContainer
 
 
 internal fun goHomeAfterAuth(navController: NavHostController) {
-    val route = if (AppContainer.loans.application.value != null) "HomeScreenWithApplication"
+    val route = if (AppContainer.loans.state.value.hasApplications) "HomeScreenWithApplication"
     else "HomeScreenNoApplication"
     navController.navigate(route) {
         popUpTo("LoginRegister") { inclusive = true }
