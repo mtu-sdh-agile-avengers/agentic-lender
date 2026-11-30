@@ -4,22 +4,50 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.alaimobileapp.Data.AppContainer
 import com.example.alaimobileapp.Data.LoanApplicationData
+import com.example.alaimobileapp.Data.NewLoanApplication
 import com.example.alaimobileapp.Data.PropertySpec
 import com.example.alaimobileapp.Data.ValuationResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Sending something to AL-Core (submit or withdraw): in progress, or the error it ended with. */
+data class LoanActionState(val busy: Boolean = false, val error: String? = null)
 
 class LoanViewModel : ViewModel() {
     private val repo = AppContainer.loans
     val loans = repo.state
-    val draftPropertyValue = repo.draftPropertyValue
+    val draftProperty = repo.draftProperty
 
-    fun submit(data: LoanApplicationData) = repo.submit(data)
-    fun select(id: Long) = repo.select(id)
-    fun advanceDemo(id: Long) = repo.advance(id)
+    private val _action = MutableStateFlow(LoanActionState())
+    val action: StateFlow<LoanActionState> = _action.asStateFlow()
+
+    fun refresh() {
+        viewModelScope.launch { repo.refresh() }
+    }
+
+    fun select(id: String) = repo.select(id)
+
+    fun submit(application: NewLoanApplication, onSuccess: (LoanApplicationData) -> Unit) = run(onSuccess) {
+        repo.submit(application)
+    }
+
+    fun withdraw(id: String) = run({}) { repo.withdraw(id) }
+
+    fun clearActionError() = _action.update { it.copy(error = null) }
+
+    private fun run(onSuccess: (LoanApplicationData) -> Unit, block: suspend () -> Result<LoanApplicationData>) {
+        if (_action.value.busy) return
+        viewModelScope.launch {
+            _action.value = LoanActionState(busy = true)
+            block()
+                .onSuccess { _action.value = LoanActionState(); onSuccess(it) }
+                .onFailure { _action.value = LoanActionState(error = it.message) }
+        }
+    }
 }
 
 data class PropertyUiState(
@@ -30,6 +58,7 @@ data class PropertyUiState(
 
 class PropertyViewModel : ViewModel() {
     private val service = AppContainer.valuation
+    val draftProperty = AppContainer.loans.draftProperty
 
     private val _state = MutableStateFlow(PropertyUiState())
     val state: StateFlow<PropertyUiState> = _state.asStateFlow()
@@ -47,5 +76,6 @@ class PropertyViewModel : ViewModel() {
         }
     }
 
-    fun useForApplication(value: Double) = AppContainer.loans.setDraftPropertyValue(value)
+    /** The property becomes step 1 of the next loan application. */
+    fun useForApplication(property: PropertySpec) = AppContainer.loans.setDraftProperty(property)
 }

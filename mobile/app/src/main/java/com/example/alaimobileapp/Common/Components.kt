@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -41,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
@@ -205,66 +207,78 @@ fun LoanStepper(stepsDone: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** Stages of a loan application, in order. stepsDone = how many are complete. */
-val LOAN_STAGES = listOf("Application sent", "Documents verified", "Application review", "Lending decision")
+/** How a row of the stage tracker is drawn. */
+enum class StageState {
+    /** Reached: tick */
+    DONE,
+    /** In progress now: outlined */
+    ACTIVE,
+    /** Not reached yet: grey */
+    PENDING,
+    /** Never reached because the application closed: grey, struck through */
+    SKIPPED,
+    /** The application ended badly here (declined, withdrawn): cross */
+    STOPPED
+}
+
+/** One row of the stage tracker: a label, a note on the right (date, "In progress"...) and its state. */
+data class Stage(val label: String, val note: String, val state: StageState)
 
 /**
  * Vertical stage tracker (as in the wireframe): done stages get a tick, the current one
- * is outlined, later ones are grey. [finalLabel] replaces "Pending" once all are done.
+ * is outlined, later ones are grey; an application that stopped ends in a cross.
  */
 @Composable
-fun StageTracker(stepsDone: Int, submittedOn: String, finalLabel: String, modifier: Modifier = Modifier) {
+fun StageTracker(stages: List<Stage>, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth()) {
-        LOAN_STAGES.forEachIndexed { index, label ->
-            val done = index < stepsDone
-            val active = index == stepsDone
-            val note = when {
-                index == 0 -> submittedOn
-                index == LOAN_STAGES.lastIndex && done -> finalLabel
-                done -> "Done"
-                active -> "In progress"
-                else -> "Pending"
-            }
+        stages.forEachIndexed { index, stage ->
+            val state = stage.state
             Row(Modifier.fillMaxWidth().height(StageRowHeight)) {
                 Column(Modifier.width(32.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Surface(
                         shape = CircleShape,
-                        color = when {
-                            done -> colors.primary
-                            active -> colors.secondaryContainer
+                        color = when (state) {
+                            StageState.DONE -> colors.primary
+                            StageState.STOPPED -> colors.error
+                            StageState.ACTIVE -> colors.secondaryContainer
                             else -> colors.surfaceContainerLowest
                         },
-                        border = when {
-                            done -> null
-                            active -> BorderStroke(2.dp, colors.primary)
-                            else -> BorderStroke(1.dp, colors.outlineVariant)
+                        border = when (state) {
+                            StageState.ACTIVE -> BorderStroke(2.dp, colors.primary)
+                            StageState.PENDING, StageState.SKIPPED -> BorderStroke(1.dp, colors.outlineVariant)
+                            else -> null
                         },
                         modifier = Modifier.size(32.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            if (done) {
-                                Icon(
+                            when (state) {
+                                StageState.DONE -> Icon(
                                     Icons.Default.Check,
-                                    contentDescription = "$label done",
+                                    contentDescription = "${stage.label} done",
                                     tint = colors.onPrimary,
                                     modifier = Modifier.size(16.dp)
                                 )
-                            } else {
-                                Box(
+                                StageState.STOPPED -> Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = stage.label,
+                                    tint = colors.onError,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                else -> Box(
                                     Modifier
                                         .size(6.dp)
-                                        .background(if (active) colors.primary else colors.outline, CircleShape)
+                                        .background(if (state == StageState.ACTIVE) colors.primary else colors.outline, CircleShape)
                                 )
                             }
                         }
                     }
-                    if (index < LOAN_STAGES.lastIndex) {
+                    if (index < stages.lastIndex) {
                         Box(
                             Modifier
                                 .width(1.dp)
                                 .weight(1f)
-                                .background(if (done) colors.primary else colors.outlineVariant)
+                                .background(if (state == StageState.DONE) colors.primary else colors.outlineVariant)
                         )
                     }
                 }
@@ -274,12 +288,18 @@ fun StageTracker(stepsDone: Int, submittedOn: String, finalLabel: String, modifi
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        label,
+                        stage.label,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (active) colors.primary else colors.onSurface
+                        textDecoration = if (state == StageState.SKIPPED) TextDecoration.LineThrough else null,
+                        color = when (state) {
+                            StageState.ACTIVE -> colors.primary
+                            StageState.STOPPED -> colors.error
+                            StageState.PENDING, StageState.SKIPPED -> colors.onSurfaceVariant
+                            else -> colors.onSurface
+                        }
                     )
-                    Text(note, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    Text(stage.note, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                 }
             }
         }

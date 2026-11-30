@@ -35,7 +35,7 @@ private val faqs = listOf(
     "How is my approval likelihood calculated?" to
         "AL-AI looks at your loan-to-value (LTV), debt-to-income (DTI) and how the loan compares with your income. Lower LTV and DTI mean a higher likelihood.",
     "What is the verification fee for?" to
-        "It covers checking your income, debts and deposit documents. Paying it moves your application to the Verification stage.",
+        "It covers checking your income, debts and deposit documents. Your application's stages are set by the AI assessment and the underwriter, not by payments.",
     "How accurate is the Fair-Price Checker?" to
         "It gives a quick estimate from an automated model. It isn't a formal valuation; request a fast-track appraisal for that.",
     "Can I change my application after submitting?" to

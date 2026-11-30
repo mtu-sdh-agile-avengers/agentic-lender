@@ -59,6 +59,9 @@ class AuthViewModel : ViewModel() {
             _state.value = AuthUiState(loading = true)
             val result = block()
             if (result.isSuccess) {
+                // Load the borrower's applications first, so Home opens on the right screen.
+                // A failure here is shown on Home (with a retry), not as a sign-in error.
+                AppContainer.loans.refresh()
                 _state.value = AuthUiState()
                 onSuccess()
             } else {

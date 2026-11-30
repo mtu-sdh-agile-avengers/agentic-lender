@@ -64,7 +64,7 @@ fun PaymentScreen(navController: NavHostController, viewModel: PaymentViewModel 
         ScreenHeader("Make Payment", "Sandbox mode: no real money is taken.")
         if (app != null) {
             Text(
-                "For: ${app.name}" + if (loans.applications.size > 1) " (change it on the Application screen)" else "",
+                "For: ${app.displayName}" + if (loans.applications.size > 1) " (change it on the Application screen)" else "",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -72,7 +72,7 @@ fun PaymentScreen(navController: NavHostController, viewModel: PaymentViewModel 
 
         if (app == null) {
             Text("Submit a loan application first, then you can pay the verification fee or fast-track your appraisal.")
-            Button(onClick = { navController.navigate("LoanApplication") }, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { navController.navigate("PropertyPriceChecker") }, modifier = Modifier.fillMaxWidth()) {
                 Text("Start application")
             }
         } else if (state.success != null) {

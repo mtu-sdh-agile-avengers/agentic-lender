@@ -13,8 +13,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -22,18 +22,23 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import com.example.alaimobileapp.Common.ErrorText
 import com.example.alaimobileapp.Common.ScreenHeader
 import com.example.alaimobileapp.Data.LoanApplicationData
+import com.example.alaimobileapp.Data.RiskTier
 
 /** Home when the borrower has at least one application: one card per application. */
 @Composable
@@ -42,6 +47,17 @@ fun HomeScreenApplication(navController: NavHostController, viewModel: HomeViewM
     val loans by viewModel.loans.collectAsState()
     val firstName = user?.name?.substringBefore(' ') ?: ""
     val count = loans.applications.size
+
+    // Fresh statuses each time Home opens (the AI and underwriters change them on the server)
+    LaunchedEffect(Unit) { viewModel.refresh() }
+    // e.g. the only application was withdrawn elsewhere: switch to the "no application" Home
+    LaunchedEffect(loans.loaded, loans.hasApplications) {
+        if (loans.loaded && !loans.hasApplications && loans.error == null) {
+            navController.navigate("HomeScreenNoApplication") {
+                popUpTo(navController.graph.id) { inclusive = true }
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -62,10 +78,22 @@ fun HomeScreenApplication(navController: NavHostController, viewModel: HomeViewM
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    "$count active",
+                    "$count total",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        if (loans.loading && !loans.loaded) {
+            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        }
+        loans.error?.let { error ->
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ErrorText(error, Modifier.weight(1f))
+                    TextButton(onClick = viewModel::refresh) { Text("Retry") }
+                }
             }
         }
 
@@ -77,8 +105,9 @@ fun HomeScreenApplication(navController: NavHostController, viewModel: HomeViewM
         }
 
         item {
+            // Applications start with the property
             OutlinedButton(
-                onClick = { navController.navigate("LoanApplication") },
+                onClick = { navController.navigate("PropertyPriceChecker") },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
@@ -96,7 +125,13 @@ fun HomeScreenApplication(navController: NavHostController, viewModel: HomeViewM
 /** Loan name and approval likelihood; tapping opens it on the Application screen. */
 @Composable
 private fun ApplicationCard(app: LoanApplicationData, onClick: () -> Unit) {
-    val a = app.assessment
+    val colors = MaterialTheme.colorScheme
+    val likelihoodColor = when (app.riskTier) {
+        RiskTier.LOW -> colors.primary
+        RiskTier.MEDIUM -> Color(0xFFB45309) // amber
+        RiskTier.HIGH -> colors.error
+        null -> colors.onSurfaceVariant
+    }
     Card(
         onClick = onClick,
         shape = MaterialTheme.shapes.large,
@@ -106,7 +141,7 @@ private fun ApplicationCard(app: LoanApplicationData, onClick: () -> Unit) {
         Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    app.name,
+                    app.displayName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -115,28 +150,25 @@ private fun ApplicationCard(app: LoanApplicationData, onClick: () -> Unit) {
                 Text(
                     "Approval likelihood",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = colors.onSurfaceVariant
                 )
                 Text(
-                    "${a.approvalLabel} · ${a.approvalScore}%",
+                    app.approvalLikelihood ?: if (app.isOpen) "Pending AI assessment" else "Not assessed",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (a.approvalScore >= 50) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.error
+                    color = likelihoodColor
                 )
-                LinearProgressIndicator(
-                    progress = { a.approvalScore / 100f },
-                    color = if (a.approvalScore >= 50) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.error,
-                    trackColor = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    app.statusTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
                 )
             }
             Spacer(Modifier.width(12.dp))
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = "Open ${app.name}",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                contentDescription = "Open ${app.displayName}",
+                tint = colors.onSurfaceVariant
             )
         }
     }

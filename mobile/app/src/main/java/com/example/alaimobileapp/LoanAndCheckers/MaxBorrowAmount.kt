@@ -49,11 +49,11 @@ fun BorrowAmountEstimatorScreen(navController: NavHostController) {
         ScreenHeader("How much can I borrow?", "A quick, indicative estimate.")
 
         NumberField("Household annual gross income", income, { income = it }, prefix = "€")
-        NumberField("Existing debt repayments (per month)", debt, { debt = it }, prefix = "€")
+        NumberField("Existing debt repayments (per year)", debt, { debt = it }, prefix = "€")
         NumberField("Deposit", deposit, { deposit = it }, prefix = "€")
 
         Text("Mortgage term: ${term.toInt()} years", style = MaterialTheme.typography.bodyLarge)
-        Slider(value = term, onValueChange = { term = it }, valueRange = 5f..35f, steps = 29)
+        Slider(value = term, onValueChange = { term = it }, valueRange = 5f..40f, steps = 34)
 
         if (result != null) {
             Card(Modifier.fillMaxWidth()) {
@@ -78,13 +78,13 @@ fun BorrowAmountEstimatorScreen(navController: NavHostController) {
         }
 
         Text(
-            "Assumes a ${(LoanCalculator.ANNUAL_RATE * 100).toInt()}% interest rate. This is a guide, not a loan offer.",
+            "Assumes a ${LoanCalculator.ratePercentLabel} interest rate. This is a guide, not a loan offer.",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         Button(
-            onClick = { navController.navigate("LoanApplication") },
+            onClick = { navController.navigate("PropertyPriceChecker") },
             modifier = Modifier.fillMaxWidth()
         ) { Text("Start an application") }
     }

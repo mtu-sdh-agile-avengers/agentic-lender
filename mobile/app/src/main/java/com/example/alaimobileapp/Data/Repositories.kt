@@ -2,6 +2,8 @@ package com.example.alaimobileapp.Data
 
 import com.example.alaimobileapp.LoginRegister.AuthRepository
 import com.example.alaimobileapp.LoginRegister.AuthViewRepository
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -11,17 +13,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
 /**
  * Single place where the app's services are created.
- * Auth is real (Firebase Auth + AL-Core). Still needed: loans, ML endpoint and Stripe implementations.
+ * Real (Firebase Auth + AL-Core): auth and loan applications.
+ * Still stand-ins: valuation (ML endpoint), broker chat, payments (Stripe) and feedback.
  */
 object AppContainer {
     // lazy: Firebase is initialised in ALApplication.onCreate, before first use
     val auth: AuthRepository by lazy { AuthViewRepository() }
-    val loans: LoanRepository = FakeLoanRepository()
+    val loans: LoanRepository by lazy { ApiLoanRepository() }
     val valuation: ValuationService = FakeValuationService()
     val broker: BrokerRepository = FakeBrokerRepository()
     val payments: PaymentService = FakePaymentService()
@@ -38,10 +42,15 @@ object AppContainer {
 
 // ---------- Loans ----------
 
-/** All of the borrower's applications, and the one picked on the Application screen. */
+/** All of the borrower's applications, the one picked on the Application screen, and loading state. */
 data class LoansState(
     val applications: List<LoanApplicationData> = emptyList(),
-    val selectedId: Long? = null
+    val selectedId: String? = null,
+    val loading: Boolean = false,
+    /** Set when the last refresh failed. */
+    val error: String? = null,
+    /** True once the list has been fetched at least once since sign-in. */
+    val loaded: Boolean = false
 ) {
     /** The picked application, or the first one if none was picked. */
     val selected: LoanApplicationData?
@@ -52,69 +61,104 @@ data class LoansState(
 
 interface LoanRepository {
     val state: StateFlow<LoansState>
-    val draftPropertyValue: StateFlow<Double?>
-    /** Adds a new application (gets an id and, if blank, a name) and selects it. */
-    fun submit(data: LoanApplicationData): LoanApplicationData
-    fun select(id: Long)
-    fun markPaid(id: Long, kind: PaymentKind)
-    /** Demo only: moves an application to its next stage */
-    fun advance(id: Long)
-    fun setDraftPropertyValue(value: Double?)
+    /** The property picked in the Fair-Price Checker for the next application. */
+    val draftProperty: StateFlow<PropertySpec?>
+    /** Fetches the borrower's applications from AL-Core. */
+    suspend fun refresh(): Result<Unit>
+    /** Submits a new application; on success it is added to the list and selected. */
+    suspend fun submit(application: NewLoanApplication): Result<LoanApplicationData>
+    /** Withdraws (cancels) an open application. */
+    suspend fun withdraw(id: String): Result<LoanApplicationData>
+    fun select(id: String)
+    /** Payments are still fake: this only marks the fee as paid on this phone. */
+    fun markPaid(id: String, kind: PaymentKind)
+    fun setDraftProperty(property: PropertySpec?)
     fun clear()
 }
 
-/** TODO: replace with Firestore / backend that holds the real digital loan notes. */
-class FakeLoanRepository : LoanRepository {
+/** Loan applications stored by AL-Core (/api/v1/loan-applications), for the signed-in borrower. */
+class ApiLoanRepository(
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val api: AlCoreApi = AlCoreApi()
+) : LoanRepository {
     private val _state = MutableStateFlow(LoansState())
     override val state: StateFlow<LoansState> = _state.asStateFlow()
 
-    private val _draft = MutableStateFlow<Double?>(null)
-    override val draftPropertyValue: StateFlow<Double?> = _draft.asStateFlow()
+    private val _draft = MutableStateFlow<PropertySpec?>(null)
+    override val draftProperty: StateFlow<PropertySpec?> = _draft.asStateFlow()
 
-    private val ids = AtomicLong(0)
+    // Fake payments: application id -> fees paid on this phone
+    private val paid = MutableStateFlow<Map<String, Set<PaymentKind>>>(emptyMap())
 
-    override fun submit(data: LoanApplicationData): LoanApplicationData {
-        val id = ids.incrementAndGet()
-        var added = data
-        _state.update { s ->
-            added = data.copy(
-                id = id,
-                name = data.name.trim().ifBlank { "Application ${s.applications.size + 1}" },
-                stepsDone = 1
-            )
-            LoansState(s.applications + added, selectedId = id)
-        }
-        return added
+    override suspend fun refresh(): Result<Unit> = runApi(
+        onError = { message -> _state.update { it.copy(loading = false, error = message) } }
+    ) {
+        _state.update { it.copy(loading = true, error = null) }
+        val list = api.listLoanApplications(idToken())
+        _state.update { it.copy(applications = list.map(::withPayments), loading = false, loaded = true) }
     }
 
-    override fun select(id: Long) {
+    override suspend fun submit(application: NewLoanApplication): Result<LoanApplicationData> = runApi {
+        val created = withPayments(api.submitLoanApplication(idToken(), application))
+        // newest first, like the API's list
+        _state.update { s ->
+            s.copy(applications = listOf(created) + s.applications.filter { it.id != created.id }, selectedId = created.id)
+        }
+        _draft.value = null
+        created
+    }
+
+    override suspend fun withdraw(id: String): Result<LoanApplicationData> = runApi {
+        val updated = withPayments(api.withdrawLoanApplication(idToken(), id))
+        replace(updated)
+        updated
+    }
+
+    override fun select(id: String) {
         _state.update { it.copy(selectedId = id) }
     }
 
-    override fun markPaid(id: Long, kind: PaymentKind) = updateApplication(id) { app ->
-        when (kind) {
-            PaymentKind.VERIFICATION_FEE ->
-                app.copy(verificationFeePaid = true, stepsDone = maxOf(app.stepsDone, 2))
-            PaymentKind.FAST_TRACK ->
-                app.copy(fastTrackPaid = true, stepsDone = maxOf(app.stepsDone, 3))
-        }
+    override fun markPaid(id: String, kind: PaymentKind) {
+        paid.update { it + (id to (it[id].orEmpty() + kind)) }
+        _state.update { s -> s.copy(applications = s.applications.map(::withPayments)) }
     }
 
-    override fun advance(id: Long) = updateApplication(id) { app ->
-        app.copy(stepsDone = (app.stepsDone + 1).coerceAtMost(4))
-    }
-
-    private fun updateApplication(id: Long, change: (LoanApplicationData) -> LoanApplicationData) {
-        _state.update { s -> s.copy(applications = s.applications.map { if (it.id == id) change(it) else it }) }
-    }
-
-    override fun setDraftPropertyValue(value: Double?) {
-        _draft.value = value
+    override fun setDraftProperty(property: PropertySpec?) {
+        _draft.value = property
     }
 
     override fun clear() {
         _state.value = LoansState()
         _draft.value = null
+        paid.value = emptyMap()
+    }
+
+    private fun replace(application: LoanApplicationData) {
+        _state.update { s -> s.copy(applications = s.applications.map { if (it.id == application.id) application else it }) }
+    }
+
+    private fun withPayments(app: LoanApplicationData): LoanApplicationData {
+        val fees = paid.value[app.id].orEmpty()
+        return app.copy(
+            verificationFeePaid = PaymentKind.VERIFICATION_FEE in fees,
+            fastTrackPaid = PaymentKind.FAST_TRACK in fees
+        )
+    }
+
+    private suspend fun idToken(): String {
+        val user = auth.currentUser ?: throw AlCoreException(401, "Please sign in again.")
+        return user.getIdToken(false).await().token ?: throw AlCoreException(401, "Please sign in again.")
+    }
+
+    /** Runs an AL-Core call; errors become a failed Result with a message fit for the screen. */
+    private suspend fun <T> runApi(onError: (String) -> Unit = {}, block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        val message = (e as? AlCoreException)?.message ?: "Something went wrong. Please try again."
+        onError(message)
+        Result.failure(Exception(message, e))
     }
 }
 
@@ -133,7 +177,7 @@ class FakeValuationService : ValuationService {
         delay(900)
         val base = Counties.perSqm[spec.county] ?: 2500.0
         val bedroomFactor = 1.0 + 0.02 * (spec.bedrooms - 3)
-        val perSqm = base * spec.type.factor * spec.ber.factor * bedroomFactor
+        val perSqm = base * spec.type.factor * (spec.ber?.factor ?: 1.0) * bedroomFactor
         val estimate = (perSqm * spec.sqm / 1000.0).roundToInt() * 1000.0
 
         var verdict: PriceVerdict? = null
