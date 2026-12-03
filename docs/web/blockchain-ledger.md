@@ -5,7 +5,7 @@
 Shows how a loan application's data is stored on a blockchain and how it moves between
 states, so brokers, underwriters and auditors can see why the record cannot be quietly changed.
 
-![Ledger in the Loan File](../imgs/blockchain-ledger-loan-file.png)
+![Ledger in the Loan File](../imgs/custom-feature/blockchain-ledger-loan-file.png)
 
 ## Where to find it
 
@@ -22,7 +22,7 @@ At the top of the record, each stage of the loan (application sealed, AI assessm
 underwriter decision, funded) is a glass block in a 3D scene, tied to the next by a glowing
 beam. It is built with three.js through react-three-fiber.
 
-![The 3D chain of a loan in progress](../imgs/blockchain-3d-chain.png)
+![The 3D chain of a loan in progress](../imgs/custom-feature/blockchain-3d-chain.png)
 
 - **Appear:** blocks rise one after another, beams grow between them, the camera moves in.
 - **Idle:** blocks float slightly and energy particles run along live beams.
@@ -38,9 +38,9 @@ beam. It is built with three.js through react-three-fiber.
   under two seconds. A message with **Retry** appears above it; when the stage recovers the
   halves fly back together.
 
-![A block's details: its seal and the hashes that tie it to the block before](../imgs/blockchain-3d-detail.png)
+![A block's details: its seal and the hashes that tie it to the block before](../imgs/custom-feature/blockchain-3d-detail.png)
 
-![The chain breaks where the history was rewritten](../imgs/blockchain-3d-broken.png)
+![The chain breaks where the history was rewritten](../imgs/custom-feature/blockchain-3d-broken.png)
 
 Animations run on the page's own clock, so leaving the section and scrolling back does not
 replay them.
@@ -50,7 +50,7 @@ replay them.
 light surfaces, frosted glass, no glow). The colours live in `THEMES` in
 `BlockchainScene.jsx` and in `.bs-root` / `.bs-root.theme-mist` in `stages.css`.
 
-![The mist theme](../imgs/blockchain-3d-mist.png)
+![The mist theme](../imgs/custom-feature/blockchain-3d-mist.png)
 
 Performance and fallbacks: the 3D code (about 280 KB gzipped) is loaded only when the
 section is about to scroll into view, rendering pauses while it is off screen, and the pixel
@@ -76,9 +76,9 @@ them).
      still carries the old seal, so the chain snaps there. In that block's details the old
      *Previous* hash is crossed out.
 
-![The record's seal before and after adding €1](../imgs/blockchain-ledger-seals.png)
+![The record's seal before and after adding €1](../imgs/custom-feature/blockchain-ledger-seals.png)
 
-![A rewritten block breaks the chain](../imgs/blockchain-ledger-tamper.png)
+![A rewritten block breaks the chain](../imgs/custom-feature/blockchain-ledger-tamper.png)
 
 With *reduce motion* turned on in the system settings everything appears in its final state.
 

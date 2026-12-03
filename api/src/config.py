@@ -9,6 +9,7 @@ NOTE: real environment variables override local `.env`; pydentic-settings does n
 from enum import StrEnum
 from functools import lru_cache
 from typing import Literal
+from pydantic import SecretStr
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -51,6 +52,25 @@ class Config(BaseSettings):
     # AL-Core sends `internal_api_key` as X-Internal-Key header to AI-Engine
     ai_engine_url: str = "http://localhost:8001"
     internal_api_key: str = ""
+
+    # --- blockchain ledger (src/blockchain); empty deployment file or key = ledger disabled
+    # JSON-RPC node: local Hardhat node, docker `chain` service, or an Amoy RPC provider
+    chain_rpc_url: str = "http://127.0.0.1:8545"
+
+    # `deployment.<chainId>.json` exported by chain/scripts/export-deployment.ts (addresses + ABIs)
+    chain_deployment_file: str = ""
+
+    # AL-Core wallet; holds RECORDER_ROLE and OPERATOR_ROLE and pays for gas. SECRET.
+    chain_operator_private_key: SecretStr = SecretStr("")
+
+    # bank wallet that receives the loan notes (ERC-721 tokens)
+    chain_note_holder: str = ""
+
+    # salt for borrower / officer refs; never change it once data is on-chain. SECRET.
+    chain_ref_salt: SecretStr = SecretStr("")
+
+    # how long to wait for a transaction to be mined
+    chain_tx_timeout_seconds: float = 120.0
 
     # env_ignore_empty: `FIREBASE_MODE=` (empty) in .env means "not set", not an invalid value
     model_config = SettingsConfigDict(

@@ -1,7 +1,9 @@
 import datetime
 from typing import Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_serializer, model_validator
+
+from src.blockchain.enums import LoanNoteStatus
 
 from src.loan_applications.enums import (
     BerRating,
@@ -112,6 +114,33 @@ class UnderwritingDecisionResponse(BaseSchema):
     decided_by: str
     decided_at: datetime.datetime
 
+class ChainTxResponse(BaseSchema):
+    tx_hash: str
+    block_number: int
+    gas_used: int
+
+
+class AuditEntryResponse(BaseSchema):
+    event: str
+    record_index: int
+    doc_hash: str
+    recorded_at: datetime.datetime
+    tx: ChainTxResponse | None
+    # snapshot_json is not returned here: it is long; the audit pack carries it
+
+class LoanChainResponse(BaseSchema):
+    chain_id: int
+    registry_address: str
+    loan_note_address: str
+    application_ref: str
+    token_id: int | None
+    loan_status: LoanNoteStatus | None
+    audit_entries: list[AuditEntryResponse]
+    loan_txs: list[ChainTxResponse]
+
+    @field_serializer("loan_status")
+    def _status_name(self, value: LoanNoteStatus | None) -> str | None:
+        return value.name.lower() if value is not None else None  # "approved", not 0
 
 class LoanApplicationResponse(BaseSchema):
     loan_application_id: str
@@ -138,6 +167,7 @@ class LoanApplicationResponse(BaseSchema):
     risk_tier: RiskTier | None
 
     decision: UnderwritingDecisionResponse | None
+    chain: LoanChainResponse | None = None
 
     created_at: datetime.datetime
     updated_at: datetime.datetime

@@ -16,7 +16,7 @@ It consists of the four subsystems:
 
 | Part | Type | Folder | Stack |
 |------|------|--------|-------|
-| AL-Core (REST API, Blockchain) | Core | `api/`, `contracts/` | FastAPI, Firebase Admin SDK, Etherum (Solidity, Hardhat, web3.py),  |
+| AL-Core (REST API, Blockchain) | Core | `api/`, `chain` | FastAPI, Firebase Admin SDK, Etherum (Solidity, Hardhat, web3.py),  |
 | AL-AI Engine | Internal Service |`ai/` | FastAPI, scikit-learn, LangGraph |
 | AL-Web (brokers, underwriters) | Client (web) | `web/` | React, Vite |
 | AL-Mobile (borrowers) | Client (android) | `mobile/` | Kotlin, Jetpack Compose |
