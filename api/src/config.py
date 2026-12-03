@@ -72,6 +72,16 @@ class Config(BaseSettings):
     # how long to wait for a transaction to be mined
     chain_tx_timeout_seconds: float = 120.0
 
+    # Stripe (payments, ALG4-101). Empty = payments are switched off (endpoints answer 503).
+    # Outside production only test-mode keys (sk_test_..., pk_test_...) are accepted, so no real money can move.
+    # ref: docs/api/payments.md
+    stripe_secret_key: str = ""
+    stripe_publishable_key: str = ""
+    stripe_webhook_secret: str = (
+        ""  # whsec_...; from `stripe listen` locally, from the Dashboard when deployed
+    )
+    payments_merchant_name: str = "Agentic Lender"  # shown in the mobile payment sheet
+
     # env_ignore_empty: `FIREBASE_MODE=` (empty) in .env means "not set", not an invalid value
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", env_ignore_empty=True
@@ -83,7 +93,7 @@ class Config(BaseSettings):
             return self.firebase_mode == FirebaseMode.EMULATOR
         return self.run_mode == RunMode.DEV
 
-    # required, since prod database has differenet name (is not default one)
+    # required, since prod database has different name (is not default one)
     @property
     def firestore_database_name(self) -> str:
         return (
@@ -91,7 +101,6 @@ class Config(BaseSettings):
             if self.use_emulators
             else self.firestore_prod_database_name
         )
-
 
 @lru_cache  # allows Config object to be created only once, the first time it's called
 def get_config() -> Config:
