@@ -24,7 +24,9 @@ class FakeLedger:
     def _tx(self, name: str) -> ChainTxModel:
         self.sent.append(name)
         block = next(self._blocks)
-        return ChainTxModel(tx_hash=f"0x{block:064x}", block_number=block, gas_used=100_000)
+        return ChainTxModel(
+            tx_hash=f"0x{block:064x}", block_number=block, gas_used=100_000
+        )
 
     # AuditRegistry
     async def record(self, application_ref, event, doc_hash, actor_ref):
@@ -53,7 +55,11 @@ class FakeLedger:
     async def mint_loan(self, *, holder, application_ref, **terms):
         assert application_ref not in self.loan_ids, "AlreadyMinted"
         loan_id = len(self.loans) + 1
-        self.loans[loan_id] = {"holder": holder, "status": LoanNoteStatus.APPROVED, **terms}
+        self.loans[loan_id] = {
+            "holder": holder,
+            "status": LoanNoteStatus.APPROVED,
+            **terms,
+        }
         self.loan_ids[application_ref] = loan_id
         return loan_id, self._tx("mintLoan")
 
@@ -63,13 +69,19 @@ class FakeLedger:
         return self._tx(name)
 
     async def mark_funded(self, loan_id, disbursement_ref):
-        return await self._move(loan_id, LoanNoteStatus.APPROVED, LoanNoteStatus.FUNDED, "markFunded")
+        return await self._move(
+            loan_id, LoanNoteStatus.APPROVED, LoanNoteStatus.FUNDED, "markFunded"
+        )
 
     async def cancel_loan(self, loan_id):
-        return await self._move(loan_id, LoanNoteStatus.APPROVED, LoanNoteStatus.CANCELLED, "cancelLoan")
+        return await self._move(
+            loan_id, LoanNoteStatus.APPROVED, LoanNoteStatus.CANCELLED, "cancelLoan"
+        )
 
     async def close_loan(self, loan_id, reason):
-        return await self._move(loan_id, LoanNoteStatus.FUNDED, LoanNoteStatus.CLOSED, "closeLoan")
+        return await self._move(
+            loan_id, LoanNoteStatus.FUNDED, LoanNoteStatus.CLOSED, "closeLoan"
+        )
 
     async def loan_id_of(self, application_ref):
         return self.loan_ids.get(application_ref, 0)

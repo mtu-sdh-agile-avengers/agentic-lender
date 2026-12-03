@@ -18,7 +18,6 @@ from typing import Any
 
 from eth_utils import keccak
 
-
 # --------------------------------------------------------------------------- refs
 
 
@@ -52,7 +51,9 @@ def _json_default(value: Any) -> Any:
     """Serializes the few non-JSON types a snapshot may contain, always the same way."""
     if isinstance(value, datetime.datetime):
         if value.tzinfo is None:
-            raise ValueError("naive datetime in snapshot; use timezone-aware UTC datetimes")
+            raise ValueError(
+                "naive datetime in snapshot; use timezone-aware UTC datetimes"
+            )
         return value.astimezone(datetime.UTC).isoformat()
     if isinstance(value, Enum):
         return value.value
@@ -100,7 +101,7 @@ def from_hex(value: str) -> bytes:
     return bytes.fromhex(value.removeprefix("0x"))
 
 
-def euro_to_cents(amount: float | int | str | Decimal) -> int:
+def euro_to_cents(amount: float | str | Decimal) -> int:
     """Euro amount -> integer cents, rounded half-up (Solidity has no fractions).
 
     Goes through str() so that a float like 0.1 is not turned into 0.1000000000000000055.
@@ -111,9 +112,11 @@ def euro_to_cents(amount: float | int | str | Decimal) -> int:
     return int(cents)
 
 
-def percent_to_bps(rate_percent: float | int | str | Decimal) -> int:
+def percent_to_bps(rate_percent: float | str | Decimal) -> int:
     """Interest rate in percent -> basis points: 4.25 -> 425."""
-    bps = (Decimal(str(rate_percent)) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    bps = (Decimal(str(rate_percent)) * 100).quantize(
+        Decimal(1), rounding=ROUND_HALF_UP
+    )
     if bps < 0:
         raise ValueError("rate must not be negative")
     return int(bps)

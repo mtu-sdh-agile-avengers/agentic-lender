@@ -1,12 +1,12 @@
 """Models returned by the ledger and stored in Firestore under `loan_applications.chain`."""
 
 import datetime
+from enum import StrEnum
 from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.blockchain.enums import AuditEventType, LoanNoteStatus
-
 
 
 class DeployedContractModel(BaseModel):
@@ -60,9 +60,13 @@ class AuditEntryModel(BaseModel):
     event: str  # AuditEventType name in lower case, e.g. "approved"
     record_index: int  # position in AuditRegistry; needed for verify()
     doc_hash: str  # 0x-hex SHA-256 of snapshot_json
-    snapshot_json: str  # the exact text that was hashed; keep it, or verification is impossible
+    snapshot_json: (
+        str  # the exact text that was hashed; keep it, or verification is impossible
+    )
     recorded_at: datetime.datetime  # block time
-    tx: ChainTxModel | None = None  # None if the record already existed (idempotent retry)
+    tx: ChainTxModel | None = (
+        None  # None if the record already existed (idempotent retry)
+    )
 
 
 class LedgerReceiptModel(BaseModel):
@@ -104,9 +108,17 @@ class LoanChainModel(BaseModel):
         chain.apply(receipt)
         return chain
 
+    def same_deployment(self, receipt: LedgerReceiptModel) -> bool:
+        return (
+            receipt.chain_id == self.chain_id
+            and receipt.registry_address.lower() == self.registry_address.lower()
+        )
+
     def apply(self, receipt: LedgerReceiptModel) -> None:
         if receipt.application_ref != self.application_ref:
             raise ValueError("receipt belongs to another application")
+        if not self.same_deployment(receipt):
+            raise ValueError("receipt comes from another chain or contract deployment")
 
         known = {entry.record_index for entry in self.audit_entries}
         if receipt.audit.record_index not in known:
@@ -119,11 +131,52 @@ class LoanChainModel(BaseModel):
         if receipt.loan_tx is not None:
             self.loan_txs.append(receipt.loan_tx)
 
-class AuditVerificationModel(BaseModel):
-    """Result of re-checking one stored snapshot against AuditRegistry."""
+
+# ------------------------------------------------------------------- verification
+
+# Networks AL-Core is set up for. Anything else is shown as "Chain <id>".
+NETWORK_NAMES: dict[int, str] = {
+    31337: "Local Hardhat chain (development)",
+    80002: "Polygon Amoy testnet",
+}
+
+
+def network_name(chain_id: int) -> str:
+    return NETWORK_NAMES.get(chain_id, f"Chain {chain_id}")
+
+
+class AuditCheckStatus(StrEnum):
+    VERIFIED = "verified"  # the chain, the stored snapshot and the record as it is now all agree
+    CHANGED = "changed"  # the stored snapshot or the record no longer gives the hash on the chain
+    MISSING = "missing"  # no such record on the chain AL-Core is connected to (e.g. it was reset)
+
+
+class AuditCheckModel(BaseModel):
+    """One audit record of an application, checked against AuditRegistry."""
 
     event: str
     record_index: int
-    doc_hash: str
     tx_hash: str | None
-    valid: bool  # False: the stored snapshot no longer matches the on-chain hash
+    block_number: int | None
+    recorded_at: datetime.datetime
+    on_chain_hash: (
+        str | None
+    )  # docHash in AuditRegistry; None if the record is not there
+    stored_hash: str  # SHA-256 of the snapshot text kept in Firestore
+    current_hash: (
+        str | None
+    )  # SHA-256 of the snapshot rebuilt from the record as it is now;
+    # None for events whose snapshot AL-Core cannot rebuild (only decisions can be)
+    status: AuditCheckStatus
+
+
+class SettlementVerificationModel(BaseModel):
+    """Result of `GET .../settlement/verification`."""
+
+    settled: bool  # False: nothing was sent to the chain yet
+    verified: bool  # True only if settled and every record is VERIFIED
+    checked_at: datetime.datetime
+    chain_id: int | None = None
+    network: str | None = None
+    registry_address: str | None = None
+    entries: list[AuditCheckModel] = Field(default_factory=list)

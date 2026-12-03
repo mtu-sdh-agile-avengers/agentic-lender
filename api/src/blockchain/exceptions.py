@@ -18,7 +18,8 @@ class LedgerNotConfiguredError(BlockchainError):
 class LedgerUnavailableError(BlockchainError):
     def __init__(self, reason: str) -> None:
         super().__init__(
-            status.HTTP_503_SERVICE_UNAVAILABLE, f"Blockchain node unavailable: {reason}"
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            f"Blockchain node unavailable: {reason}",
         )
 
 
@@ -29,7 +30,9 @@ class ContractRevertedError(BlockchainError):
         self.error_name = error_name
         self.error_args = args
         details = f"{error_name}{args}" if args else error_name
-        super().__init__(status.HTTP_409_CONFLICT, f"{function} rejected by contract: {details}")
+        super().__init__(
+            status.HTTP_409_CONFLICT, f"{function} rejected by contract: {details}"
+        )
 
 
 class TransactionFailedError(BlockchainError):
@@ -38,7 +41,8 @@ class TransactionFailedError(BlockchainError):
     def __init__(self, tx_hash: str, reason: str) -> None:
         self.tx_hash = tx_hash
         super().__init__(
-            status.HTTP_502_BAD_GATEWAY, f"Blockchain transaction {tx_hash} failed: {reason}"
+            status.HTTP_502_BAD_GATEWAY,
+            f"Blockchain transaction {tx_hash} failed: {reason}",
         )
 
 
@@ -56,6 +60,7 @@ class InvalidLoanTransitionError(BlockchainError):
             status.HTTP_409_CONFLICT,
             f"Loan note of application {application_id} is {current}; cannot become {requested}",
         )
+
 
 class SettlementNotReadyError(BlockchainError):
     def __init__(self, application_id: str, reason: str) -> None:

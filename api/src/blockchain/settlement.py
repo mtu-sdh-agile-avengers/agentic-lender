@@ -11,6 +11,8 @@ when two writers collide, which would send the blockchain transactions twice.
 """
 
 import asyncio
+import datetime
+import json
 from typing import Any
 
 from src.assessments.enums import AssessmentStatus
@@ -19,11 +21,21 @@ from src.assessments.ports import AssessmentRepositoryPort
 from src.auth.models import CurrentUserModel
 from src.blockchain.enums import AuditEventType
 from src.blockchain.exceptions import SettlementNotReadyError
-from src.blockchain.hashing import euro_to_cents, percent_to_bps
+from src.blockchain.hashing import (
+    doc_hash,
+    euro_to_cents,
+    percent_to_bps,
+    sha256_text,
+    to_hex,
+)
 from src.blockchain.models import (
-    AuditVerificationModel,
+    AuditCheckModel,
+    AuditCheckStatus,
+    AuditEntryModel,
     LedgerReceiptModel,
     LoanChainModel,
+    SettlementVerificationModel,
+    network_name,
 )
 from src.blockchain.service import LedgerService
 from src.loan_applications.access import has_view_access
@@ -37,6 +49,13 @@ from src.loan_applications.ports import LoanApplicationRepositoryPort
 
 # Bump the version if the snapshot layout ever changes: old hashes stay verifiable with old text.
 SNAPSHOT_SCHEMA = "agentic-lender/underwriting-decision/v1"
+
+# events whose snapshot is the underwriting decision (build_decision_snapshot)
+_DECISION_EVENTS = {
+    AuditEventType.APPROVED.name.lower(),
+    AuditEventType.CONDITIONALLY_APPROVED.name.lower(),
+    AuditEventType.DECLINED.name.lower(),
+}
 
 # AL-Core runs as a single replica, so a process-wide lock is enough to stop two clicks on
 # "Send to blockchain" from racing between the idempotency check and the write.
@@ -78,7 +97,9 @@ def build_decision_snapshot(
             "collateral": assessment.collateral,  # includes the valuation model version
             "risk": assessment.risk,
             "ai_decision": (
-                assessment.decision.model_dump(mode="json") if assessment.decision else None
+                assessment.decision.model_dump(mode="json")
+                if assessment.decision
+                else None
             ),
         },
         "underwriter": {
@@ -122,7 +143,9 @@ class SettlementService:
 
             decision = application.decision
             if decision is None:
-                raise SettlementNotReadyError(application_id, "no underwriting decision yet")
+                raise SettlementNotReadyError(
+                    application_id, "no underwriting decision yet"
+                )
 
             assessment = await self._assessment(application)
             snapshot = build_decision_snapshot(application, assessment)
@@ -151,27 +174,100 @@ class SettlementService:
 
     async def verify(
         self, current_user: CurrentUserModel, application_id: str
-    ) -> list[AuditVerificationModel]:
-        """Re-hashes every stored snapshot and asks AuditRegistry whether it still matches."""
-        application = await self._get(current_user, application_id)
-        if application.chain is None:
-            return []
+    ) -> SettlementVerificationModel:
+        """Checks every on-chain record of the application three ways.
 
-        results: list[AuditVerificationModel] = []
-        for entry in application.chain.audit_entries:
-            valid = await self._ledger.verify(
-                application_id, entry.record_index, entry.snapshot_json
+        For each record kept in `chain.audit_entries`:
+            * the hash in AuditRegistry (the source of truth),
+            * the SHA-256 of the snapshot text stored next to it in Firestore,
+            * for decisions, the SHA-256 of the snapshot rebuilt from the record AS IT IS NOW,
+              so a later edit of the application, the assessment or the decision shows up.
+        """
+        application = await self._get(current_user, application_id)
+        now = datetime.datetime.now(datetime.UTC)
+        chain = application.chain
+        if chain is None:
+            return SettlementVerificationModel(
+                settled=False, verified=False, checked_at=now
             )
-            results.append(
-                AuditVerificationModel(
+
+        # records written to another deployment (e.g. a local chain that was restarted) cannot
+        # be found on this one
+        same_deployment = (
+            chain.chain_id == self._ledger.chain_id
+            and chain.registry_address.lower() == self._ledger.registry_address.lower()
+        )
+
+        entries: list[AuditCheckModel] = []
+        for entry in chain.audit_entries:
+            on_chain = (
+                await self._ledger.read_record(application_id, entry.record_index)
+                if same_deployment
+                else None
+            )
+            on_chain_hash = to_hex(on_chain.doc_hash) if on_chain else None
+            stored_hash = to_hex(sha256_text(entry.snapshot_json))
+            current_hash = await self._current_hash(application, entry)
+
+            if on_chain_hash is None:
+                status = AuditCheckStatus.MISSING
+            elif stored_hash == on_chain_hash and current_hash in (None, on_chain_hash):
+                status = AuditCheckStatus.VERIFIED
+            else:
+                status = AuditCheckStatus.CHANGED
+
+            entries.append(
+                AuditCheckModel(
                     event=entry.event,
                     record_index=entry.record_index,
-                    doc_hash=entry.doc_hash,
                     tx_hash=entry.tx.tx_hash if entry.tx else None,
-                    valid=valid,
+                    block_number=entry.tx.block_number if entry.tx else None,
+                    recorded_at=entry.recorded_at,
+                    on_chain_hash=on_chain_hash,
+                    stored_hash=stored_hash,
+                    current_hash=current_hash,
+                    status=status,
                 )
             )
-        return results
+
+        return SettlementVerificationModel(
+            settled=True,
+            verified=bool(entries)
+            and all(e.status == AuditCheckStatus.VERIFIED for e in entries),
+            checked_at=now,
+            chain_id=chain.chain_id,
+            network=network_name(chain.chain_id),
+            registry_address=chain.registry_address,
+            entries=entries,
+        )
+
+    async def _current_hash(
+        self, application: LoanApplicationModel, entry: AuditEntryModel
+    ) -> str | None:
+        """SHA-256 of the decision snapshot rebuilt from the stored data as it is now.
+
+        None for events that are not decisions. If the decision or its assessment can no
+        longer be read, the record has changed: the hash of an empty snapshot is returned,
+        which never matches.
+        """
+        if entry.event not in _DECISION_EVENTS:
+            return None
+        try:
+            assessment_id = json.loads(entry.snapshot_json)["assessment"][
+                "assessment_id"
+            ]
+        except ValueError, KeyError, TypeError:
+            assessment_id = application.assessment_id
+        assessment = (
+            await self._assessments.get_assessment(
+                application.loan_application_id, assessment_id
+            )
+            if assessment_id
+            else None
+        )
+        if application.decision is None or assessment is None:
+            return to_hex(sha256_text(""))
+        return to_hex(doc_hash(build_decision_snapshot(application, assessment)))
 
     # ------------------------------------------------------------------ internal
 
@@ -185,7 +281,9 @@ class SettlementService:
 
     async def _assessment(self, application: LoanApplicationModel) -> AssessmentModel:
         if application.assessment_id is None:
-            raise SettlementNotReadyError(application.loan_application_id, "no AI assessment")
+            raise SettlementNotReadyError(
+                application.loan_application_id, "no AI assessment"
+            )
 
         assessment = await self._assessments.get_assessment(
             application.loan_application_id, application.assessment_id
@@ -201,9 +299,12 @@ class SettlementService:
     ) -> LoanApplicationModel:
         def attach(application: LoanApplicationModel) -> None:
             # pure: Firestore may run this more than once
-            if application.chain is None:
+            chain = application.chain
+            if chain is None or not chain.same_deployment(receipt):
+                # first settlement, or the contracts were redeployed (a restarted local chain):
+                # the old pointers lead nowhere, so they are replaced
                 application.chain = LoanChainModel.from_receipt(receipt)
             else:
-                application.chain.apply(receipt)
+                chain.apply(receipt)
 
         return await self._applications.update_loan_application(application_id, attach)

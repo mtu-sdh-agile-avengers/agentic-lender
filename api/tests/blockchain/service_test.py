@@ -13,7 +13,11 @@ from src.blockchain.service import LedgerService
 from .fakes import FakeLedger
 
 APP_ID = "loan-app-42"
-SNAPSHOT = {"application_id": APP_ID, "decision": "Approved", "loan_amount_cents": 30_000_000}
+SNAPSHOT = {
+    "application_id": APP_ID,
+    "decision": "Approved",
+    "loan_amount_cents": 30_000_000,
+}
 
 
 def make_service() -> tuple[LedgerService, FakeLedger]:
@@ -48,7 +52,9 @@ def test_approve_records_then_mints():
     assert receipt.loan_tx is not None
     assert ledger.loans[1]["holder"] == "0xBank"
     # the note carries the same hash as the registry record
-    assert ledger.loans[1]["audit_hash"].hex() == receipt.audit.doc_hash.removeprefix("0x")
+    assert ledger.loans[1]["audit_hash"].hex() == receipt.audit.doc_hash.removeprefix(
+        "0x"
+    )
 
 
 def test_retry_with_same_snapshot_sends_nothing_new():
@@ -87,7 +93,10 @@ def test_decline_is_recorded_without_a_note():
 
     receipt = asyncio.run(
         service.record_decision(
-            APP_ID, AuditEventType.DECLINED, officer_uid="officer-uid", snapshot=SNAPSHOT
+            APP_ID,
+            AuditEventType.DECLINED,
+            officer_uid="officer-uid",
+            snapshot=SNAPSHOT,
         )
     )
 
@@ -101,7 +110,10 @@ def test_record_decision_refuses_approval():
     with pytest.raises(ValueError):
         asyncio.run(
             service.record_decision(
-                APP_ID, AuditEventType.APPROVED, officer_uid="officer-uid", snapshot=SNAPSHOT
+                APP_ID,
+                AuditEventType.APPROVED,
+                officer_uid="officer-uid",
+                snapshot=SNAPSHOT,
             )
         )
 
@@ -111,7 +123,9 @@ def test_full_lifecycle_and_chain_model():
 
     chain = LoanChainModel.from_receipt(approve(service))
     funded = asyncio.run(
-        service.mark_funded(APP_ID, officer_uid="officer-uid", snapshot={"transfer": "T-1"})
+        service.mark_funded(
+            APP_ID, officer_uid="officer-uid", snapshot={"transfer": "T-1"}
+        )
     )
     chain.apply(funded)
     closed = asyncio.run(
@@ -124,7 +138,14 @@ def test_full_lifecycle_and_chain_model():
     )
     chain.apply(closed)
 
-    assert ledger.sent == ["record", "mintLoan", "record", "markFunded", "record", "closeLoan"]
+    assert ledger.sent == [
+        "record",
+        "mintLoan",
+        "record",
+        "markFunded",
+        "record",
+        "closeLoan",
+    ]
     assert chain.token_id == 1
     assert chain.loan_status is LoanNoteStatus.CLOSED
     assert [e.event for e in chain.audit_entries] == ["approved", "funded", "closed"]
@@ -136,7 +157,9 @@ def test_invalid_transition_writes_nothing():
     approve(service)
 
     with pytest.raises(InvalidLoanTransitionError):
-        asyncio.run(service.close(APP_ID, officer_uid="officer-uid", snapshot={"repaid": True}))
+        asyncio.run(
+            service.close(APP_ID, officer_uid="officer-uid", snapshot={"repaid": True})
+        )
 
     # no "closed" record was left in the registry for a loan that is not closed
     assert ledger.sent == ["record", "mintLoan"]
@@ -145,18 +168,24 @@ def test_invalid_transition_writes_nothing():
 def test_lifecycle_needs_a_minted_note():
     service, _ = make_service()
     with pytest.raises(LoanNoteNotFoundError):
-        asyncio.run(service.mark_funded(APP_ID, officer_uid="officer-uid", snapshot={"t": 1}))
+        asyncio.run(
+            service.mark_funded(APP_ID, officer_uid="officer-uid", snapshot={"t": 1})
+        )
 
 
 def test_cancel_only_before_funding():
-    service, ledger = make_service()
+    service, _ledger = make_service()
     approve(service)
 
-    receipt = asyncio.run(service.cancel(APP_ID, officer_uid="officer-uid", snapshot={"why": "withdrawn"}))
+    receipt = asyncio.run(
+        service.cancel(APP_ID, officer_uid="officer-uid", snapshot={"why": "withdrawn"})
+    )
     assert receipt.loan_status is LoanNoteStatus.CANCELLED
 
     with pytest.raises(InvalidLoanTransitionError):
-        asyncio.run(service.mark_funded(APP_ID, officer_uid="officer-uid", snapshot={"t": 1}))
+        asyncio.run(
+            service.mark_funded(APP_ID, officer_uid="officer-uid", snapshot={"t": 1})
+        )
 
 
 def test_verify_uses_the_stored_text():

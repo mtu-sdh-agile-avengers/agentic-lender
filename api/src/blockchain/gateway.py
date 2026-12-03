@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 from eth_abi import decode as abi_decode
+from eth_abi.exceptions import DecodingError
 from eth_account import Account
 from eth_utils import keccak
 from pydantic import BaseModel
@@ -100,7 +101,9 @@ class Web3LedgerGateway:
         tx_timeout: float = 120.0,
         provider: AsyncHTTPProvider | None = None,  # tests may pass their own provider
     ) -> None:
-        self._node = urlsplit(rpc_url).netloc or rpc_url  # never expose an API key in the path
+        self._node = (
+            urlsplit(rpc_url).netloc or rpc_url
+        )  # never expose an API key in the path
         self._deployment = deployment
         self._tx_timeout = tx_timeout
 
@@ -119,7 +122,9 @@ class Web3LedgerGateway:
             address=AsyncWeb3.to_checksum_address(deployment.loan_note.address),
             abi=deployment.loan_note.abi,
         )
-        self._errors = _error_selectors(deployment.registry.abi, deployment.loan_note.abi)
+        self._errors = _error_selectors(
+            deployment.registry.abi, deployment.loan_note.abi
+        )
 
         self._tx_lock = asyncio.Lock()
 
@@ -144,10 +149,16 @@ class Web3LedgerGateway:
     # ---------------------------------------------------------------- AuditRegistry
 
     async def record(
-        self, application_ref: bytes, event: AuditEventType, doc_hash: bytes, actor_ref: bytes
+        self,
+        application_ref: bytes,
+        event: AuditEventType,
+        doc_hash: bytes,
+        actor_ref: bytes,
     ) -> tuple[int, ChainTxModel]:
         receipt = await self._transact(
-            self._registry.functions.record(application_ref, int(event), doc_hash, actor_ref),
+            self._registry.functions.record(
+                application_ref, int(event), doc_hash, actor_ref
+            ),
             "AuditRegistry.record",
         )
         # a transaction returns nothing to its sender: the new index comes from the event
@@ -157,13 +168,17 @@ class Web3LedgerGateway:
     async def record_count(self, application_ref: bytes) -> int:
         return int(
             await self._call(
-                self._registry.functions.recordCount(application_ref), "AuditRegistry.recordCount"
+                self._registry.functions.recordCount(application_ref),
+                "AuditRegistry.recordCount",
             )
         )
 
-    async def get_record(self, application_ref: bytes, index: int) -> OnChainRecordModel:
+    async def get_record(
+        self, application_ref: bytes, index: int
+    ) -> OnChainRecordModel:
         doc_hash, actor_ref, event_type, timestamp = await self._call(
-            self._registry.functions.getRecord(application_ref, index), "AuditRegistry.getRecord"
+            self._registry.functions.getRecord(application_ref, index),
+            "AuditRegistry.getRecord",
         )
         return OnChainRecordModel(
             doc_hash=bytes(doc_hash),
@@ -211,7 +226,8 @@ class Web3LedgerGateway:
 
     async def mark_funded(self, loan_id: int, disbursement_ref: bytes) -> ChainTxModel:
         receipt = await self._transact(
-            self._note.functions.markFunded(loan_id, disbursement_ref), "LoanNote.markFunded"
+            self._note.functions.markFunded(loan_id, disbursement_ref),
+            "LoanNote.markFunded",
         )
         return self._tx_model(receipt)
 
@@ -229,11 +245,15 @@ class Web3LedgerGateway:
 
     async def loan_id_of(self, application_ref: bytes) -> int:
         return int(
-            await self._call(self._note.functions.loanIdOf(application_ref), "LoanNote.loanIdOf")
+            await self._call(
+                self._note.functions.loanIdOf(application_ref), "LoanNote.loanIdOf"
+            )
         )
 
     async def loan_status(self, loan_id: int) -> LoanNoteStatus:
-        loan = await self._call(self._note.functions.getLoan(loan_id), "LoanNote.getLoan")
+        loan = await self._call(
+            self._note.functions.getLoan(loan_id), "LoanNote.getLoan"
+        )
         return LoanNoteStatus(loan[_LOAN_STATUS_FIELD])
 
     # ----------------------------------------------------------------------- health
@@ -248,7 +268,9 @@ class Web3LedgerGateway:
         try:
             result.chain_id = await self._w3.eth.chain_id
             result.reachable = True
-            result.operator_balance_wei = await self._w3.eth.get_balance(self.operator_address)
+            result.operator_balance_wei = await self._w3.eth.get_balance(
+                self.operator_address
+            )
             result.recorder_role = await self._registry.functions.hasRole(
                 _RECORDER_ROLE, self.operator_address
             ).call()
@@ -265,8 +287,10 @@ class Web3LedgerGateway:
                 result.error = "AL-Core wallet lacks RECORDER_ROLE and/or OPERATOR_ROLE"
             elif result.operator_balance_wei == 0:
                 result.error = "AL-Core wallet has no funds to pay for gas"
-        except Exception as exc:  # a health check must never raise
-            result.error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        except Exception as exc:  # noqa: BLE001 - a health check must never raise
+            result.error = (
+                f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            )
         return result
 
     # --------------------------------------------------------------------- internal
@@ -286,7 +310,9 @@ class Web3LedgerGateway:
         """Builds, signs and sends one transaction; returns the receipt of a successful one."""
         async with self._tx_lock:
             try:
-                nonce = await self._w3.eth.get_transaction_count(self.operator_address, "pending")
+                nonce = await self._w3.eth.get_transaction_count(
+                    self.operator_address, "pending"
+                )
                 # build_transaction runs eth_estimateGas, i.e. simulates the call first:
                 # a revert is caught here, before anything is sent or paid for
                 tx = await function.build_transaction(
@@ -301,7 +327,9 @@ class Web3LedgerGateway:
             except Web3Exception as exc:  # e.g. insufficient funds to pay for gas
                 raise TransactionFailedError("(not sent)", str(exc)) from exc
 
-            signed = self._account.sign_transaction(tx)  # local: the key never leaves AL-Core
+            signed = self._account.sign_transaction(
+                tx
+            )  # local: the key never leaves AL-Core
             tx_hash = to_hex(signed.hash)
 
             try:
@@ -317,14 +345,17 @@ class Web3LedgerGateway:
                 )
             except TimeExhausted as exc:
                 raise TransactionFailedError(
-                    tx_hash, f"not mined within {self._tx_timeout:.0f}s (it may still be pending)"
+                    tx_hash,
+                    f"not mined within {self._tx_timeout:.0f}s (it may still be pending)",
                 ) from exc
 
         if receipt["status"] != 1:
             raise TransactionFailedError(tx_hash, "reverted on-chain")
         return receipt
 
-    def _decode_revert(self, label: str, exc: ContractCustomError) -> ContractRevertedError:
+    def _decode_revert(
+        self, label: str, exc: ContractCustomError
+    ) -> ContractRevertedError:
         """Turns raw revert data into the custom error name and its arguments."""
         data = getattr(exc, "data", None)
         if not isinstance(data, str):
@@ -338,9 +369,14 @@ class Web3LedgerGateway:
         name, types = known
         try:
             values = abi_decode(types, raw[4:])
-        except Exception:
+        except DecodingError, ValueError, OverflowError:
             values = ()
         args = tuple(to_hex(v) if isinstance(v, bytes) else v for v in values)
+        if name.startswith("AccessControl"):
+            # not the caller's fault: AL-Core's wallet is missing a role (deployment or admin issue)
+            return LedgerUnavailableError(
+                f"{label} refused: the AL-Core wallet lacks the role ({name})"
+            )
         return ContractRevertedError(label, name, args)
 
     @staticmethod

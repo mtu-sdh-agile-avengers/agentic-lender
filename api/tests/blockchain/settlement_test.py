@@ -11,6 +11,7 @@ from src.auth.enums import SignInProvider, UserRole
 from src.auth.models import CurrentUserModel
 from src.blockchain.enums import LoanNoteStatus
 from src.blockchain.exceptions import SettlementNotReadyError
+from src.blockchain.models import AuditCheckStatus
 from src.blockchain.service import LedgerService
 from src.blockchain.settlement import SettlementService, build_decision_snapshot
 from src.loan_applications.enums import LoanApplicationStatus, UnderwritingOutcome
@@ -112,7 +113,9 @@ def make_settlement(application, assessments=None):
 
 
 def test_approval_records_mints_and_saves_pointers():
-    service, applications, ledger = make_settlement(make_application(UnderwritingOutcome.APPROVED))
+    service, applications, ledger = make_settlement(
+        make_application(UnderwritingOutcome.APPROVED)
+    )
 
     result = asyncio.run(service.settle(officer(), APP_ID))
 
@@ -129,7 +132,9 @@ def test_approval_records_mints_and_saves_pointers():
 
 
 def test_settling_twice_writes_nothing_new():
-    service, applications, ledger = make_settlement(make_application(UnderwritingOutcome.APPROVED))
+    service, applications, ledger = make_settlement(
+        make_application(UnderwritingOutcome.APPROVED)
+    )
 
     asyncio.run(service.settle(officer(), APP_ID))
     asyncio.run(service.settle(officer(), APP_ID))
@@ -140,7 +145,9 @@ def test_settling_twice_writes_nothing_new():
 
 
 def test_decline_is_recorded_without_a_note():
-    service, applications, ledger = make_settlement(make_application(UnderwritingOutcome.DECLINED))
+    service, _applications, ledger = make_settlement(
+        make_application(UnderwritingOutcome.DECLINED)
+    )
 
     result = asyncio.run(service.settle(officer(), APP_ID))
 
@@ -182,13 +189,102 @@ def test_snapshot_is_deterministic():
     )
 
 
-def test_verification_detects_a_changed_snapshot():
-    service, applications, _ = make_settlement(make_application(UnderwritingOutcome.APPROVED))
+def statuses(service) -> list[str]:
+    return [e.status for e in asyncio.run(service.verify(officer(), APP_ID)).entries]
+
+
+def test_verification_before_settlement():
+    service, _, _ = make_settlement(make_application(UnderwritingOutcome.APPROVED))
+
+    result = asyncio.run(service.verify(officer(), APP_ID))
+
+    assert result.settled is False
+    assert result.verified is False
+    assert result.entries == []
+
+
+def test_verification_of_a_settled_decision():
+    service, _, _ = make_settlement(make_application(UnderwritingOutcome.APPROVED))
     asyncio.run(service.settle(officer(), APP_ID))
 
-    assert [r.valid for r in asyncio.run(service.verify(officer(), APP_ID))] == [True]
+    result = asyncio.run(service.verify(officer(), APP_ID))
+
+    assert result.settled is True
+    assert result.verified is True
+    assert result.network == "Local Hardhat chain (development)"
+    [entry] = result.entries
+    assert entry.status == AuditCheckStatus.VERIFIED
+    assert entry.on_chain_hash == entry.stored_hash == entry.current_hash
+    assert entry.tx_hash is not None
+    assert entry.block_number == 1
+
+
+def test_verification_detects_a_changed_snapshot():
+    service, applications, _ = make_settlement(
+        make_application(UnderwritingOutcome.APPROVED)
+    )
+    asyncio.run(service.settle(officer(), APP_ID))
 
     entry = applications.application.chain.audit_entries[0]
-    entry.snapshot_json = entry.snapshot_json.replace("30000000", "30000001")  # tamper in "Firestore"
+    # tamper with the copy in "Firestore"
+    entry.snapshot_json = entry.snapshot_json.replace("30000000", "30000001")
 
-    assert [r.valid for r in asyncio.run(service.verify(officer(), APP_ID))] == [False]
+    assert statuses(service) == [AuditCheckStatus.CHANGED]
+
+
+def test_verification_detects_a_changed_record():
+    """The stored snapshot is untouched, but the application itself was edited afterwards."""
+    service, applications, _ = make_settlement(
+        make_application(UnderwritingOutcome.APPROVED)
+    )
+    asyncio.run(service.settle(officer(), APP_ID))
+    applications.application.loan_amount = 300_001.0
+
+    result = asyncio.run(service.verify(officer(), APP_ID))
+
+    [entry] = result.entries
+    assert entry.status == AuditCheckStatus.CHANGED
+    assert entry.stored_hash == entry.on_chain_hash
+    assert entry.current_hash != entry.on_chain_hash
+    assert result.verified is False
+
+
+def test_verification_detects_a_changed_decision():
+    service, applications, _ = make_settlement(
+        make_application(UnderwritingOutcome.APPROVED)
+    )
+    asyncio.run(service.settle(officer(), APP_ID))
+    applications.application.decision.reason = "Edited later"
+
+    assert statuses(service) == [AuditCheckStatus.CHANGED]
+
+
+def test_verification_of_records_on_another_chain():
+    """The local chain was restarted: the pointers in Firestore lead to nothing."""
+    service, _, ledger = make_settlement(make_application(UnderwritingOutcome.APPROVED))
+    asyncio.run(service.settle(officer(), APP_ID))
+    ledger.records.clear()
+
+    assert statuses(service) == [AuditCheckStatus.MISSING]
+
+    ledger.registry_address = "0xRedeployed"
+    assert statuses(service) == [AuditCheckStatus.MISSING]
+
+
+def test_settling_again_on_a_new_deployment_replaces_the_pointers():
+    service, applications, ledger = make_settlement(
+        make_application(UnderwritingOutcome.APPROVED)
+    )
+    asyncio.run(service.settle(officer(), APP_ID))
+
+    # a fresh chain with new contracts
+    ledger.records.clear()
+    ledger.loans.clear()
+    ledger.loan_ids.clear()
+    ledger.registry_address = "0xRedeployed"
+    asyncio.run(service.settle(officer(), APP_ID))
+
+    chain = applications.application.chain
+    assert chain.registry_address == "0xRedeployed"
+    assert len(chain.audit_entries) == 1
+    assert statuses(service) == [AuditCheckStatus.VERIFIED]

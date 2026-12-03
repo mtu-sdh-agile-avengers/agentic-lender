@@ -1,16 +1,16 @@
 {
-  "name": "contracts",
+  "name": "agentic-lender-chain",
   "version": "1.0.0",
-  "description": "",
-  "license": "ISC",
+  "description": "AuditRegistry and LoanNote smart contracts for Agentic Lender (Hardhat 3)",
+  "license": "MIT",
   "author": "",
   "type": "module",
-  "main": "index.js",
   "scripts": {
     "build": "hardhat build",
     "test": "hardhat test",
     "node": "hardhat node",
-    "deploy:local": "hardhat ignition deploy ignition/modules/AgenticLender.ts --network localhost --reset && hardhat run scripts/export-deployment.ts --network localhost"
+    "deploy:local": "hardhat ignition deploy ignition/modules/AgenticLender.ts --network localhost --reset && hardhat run scripts/export-deployment.ts --network localhost",
+    "export": "hardhat run scripts/export-deployment.ts"
   },
   "dependencies": {
     "hardhat": "^3.22.0"

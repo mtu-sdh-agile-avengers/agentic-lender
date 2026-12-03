@@ -10,6 +10,7 @@
 #   9099  Firebase Auth emulator
 #   8080  Firestore emulator
 #   4000  Emulator UI          http://localhost:4000
+#   8545  Local blockchain     Hardhat node, chain ID 31337 (contracts redeployed on every `up`)
 #
 # Mobile runs outside Docker (Android Studio); the Android emulator reaches
 # these ports on the host at 10.0.2.2.
@@ -140,6 +141,7 @@ services:
     volumes:
       - ./chain:/app
       - chain-node-modules:/app/node_modules   # Linux node_modules, separate from the host's
+      - chain-cache:/root/.cache               # solc compilers, downloaded once
     ports:
       - "8545:8545"
     healthcheck:
@@ -166,6 +168,7 @@ services:
     volumes:
       - ./chain:/app
       - chain-node-modules:/app/node_modules
+      - chain-cache:/root/.cache
       - chain-deployments:/deployments
     depends_on:
       chain:
@@ -203,4 +206,5 @@ volumes:
   hf-cache:
   web-node-modules:
   chain-node-modules:
+  chain-cache:
   chain-deployments:

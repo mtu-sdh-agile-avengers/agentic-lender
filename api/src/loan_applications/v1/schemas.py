@@ -1,12 +1,11 @@
 import datetime
-from typing import Self
+from typing import Literal, Self
 
-from pydantic import Field, field_serializer, model_validator
-
-from src.blockchain.enums import LoanNoteStatus
+from pydantic import Field, field_validator, model_validator
 
 from src.assessments.enums import AIDecision, AssessmentStatus
 from src.assessments.models import AssessmentModel
+from src.blockchain.enums import LoanNoteStatus
 from src.loan_applications.enums import (
     BerRating,
     County,
@@ -122,6 +121,7 @@ class UnderwritingDecisionResponse(BaseSchema):
     decided_by: str
     decided_at: datetime.datetime
 
+
 class ChainTxResponse(BaseSchema):
     tx_hash: str
     block_number: int
@@ -136,19 +136,25 @@ class AuditEntryResponse(BaseSchema):
     tx: ChainTxResponse | None
     # snapshot_json is not returned here: it is long; the audit pack carries it
 
+
 class LoanChainResponse(BaseSchema):
     chain_id: int
     registry_address: str
     loan_note_address: str
     application_ref: str
     token_id: int | None
-    loan_status: LoanNoteStatus | None
+    # the name ("approved"), not the on-chain index (0); the schema says so too
+    loan_status: Literal["approved", "funded", "closed", "cancelled"] | None
     audit_entries: list[AuditEntryResponse]
     loan_txs: list[ChainTxResponse]
 
-    @field_serializer("loan_status")
-    def _status_name(self, value: LoanNoteStatus | None) -> str | None:
-        return value.name.lower() if value is not None else None  # "approved", not 0
+    @field_validator("loan_status", mode="before")
+    @classmethod
+    def _status_name(cls, value: object) -> object:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return LoanNoteStatus(value).name.lower()
+        return value
+
 
 class LoanApplicationResponse(BaseSchema):
     loan_application_id: str

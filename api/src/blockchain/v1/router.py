@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request
 
 from src.auth.dependencies import AnyRoleDep, BankOfficerDep
 from src.blockchain.dependencies import SettlementServiceDep
-from src.blockchain.v1.schemas import AuditVerificationResponse
+from src.blockchain.v1.schemas import SettlementVerificationResponse
 from src.loan_applications.v1.schemas import LoanApplicationResponse
 from src.rate_limiting import limiter
 
@@ -35,8 +35,13 @@ async def settle_loan_application(
 # GET /api/v1/loan-applications/{loan_application_id}/settlement/verification
 @router.get(
     "/{loan_application_id}/settlement/verification",
-    response_model=list[AuditVerificationResponse],
-    description="Re-hashes every stored decision snapshot and checks it against the blockchain.",
+    response_model=SettlementVerificationResponse,
+    description=(
+        "Checks every on-chain record of the application: the hash in AuditRegistry against the "
+        "snapshot stored in Firestore and, for the underwriting decision, against the snapshot "
+        "rebuilt from the record as it is now. `status` per record: `verified`, `changed` or "
+        "`missing` (not on the chain AL-Core is connected to). Anyone who may see the application."
+    ),
 )
 @limiter.limit("30/minute")
 async def verify_loan_application(
@@ -45,5 +50,5 @@ async def verify_loan_application(
     current_user: AnyRoleDep,
     service: SettlementServiceDep,
 ):
-    results = await service.verify(current_user, loan_application_id)
-    return [AuditVerificationResponse.model_validate(r.model_dump()) for r in results]
+    result = await service.verify(current_user, loan_application_id)
+    return SettlementVerificationResponse.model_validate(result.model_dump())

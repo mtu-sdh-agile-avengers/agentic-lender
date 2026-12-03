@@ -31,7 +31,12 @@ from src.blockchain.hashing import (
     sha256_text,
     to_hex,
 )
-from src.blockchain.models import AuditEntryModel, ChainTxModel, LedgerReceiptModel
+from src.blockchain.models import (
+    AuditEntryModel,
+    ChainTxModel,
+    LedgerReceiptModel,
+    OnChainRecordModel,
+)
 from src.blockchain.ports import LedgerGatewayPort
 
 # event -> (status the note must have now, status it gets)
@@ -43,7 +48,9 @@ _TRANSITIONS: dict[AuditEventType, tuple[LoanNoteStatus, LoanNoteStatus]] = {
 
 
 class LedgerService:
-    def __init__(self, ledger: LedgerGatewayPort, *, note_holder: str, ref_salt: str) -> None:
+    def __init__(
+        self, ledger: LedgerGatewayPort, *, note_holder: str, ref_salt: str
+    ) -> None:
         if not note_holder:
             raise ValueError("note_holder (CHAIN_NOTE_HOLDER) is required")
         if not ref_salt:
@@ -67,7 +74,9 @@ class LedgerService:
     ) -> LedgerReceiptModel:
         """Final approval: records the decision, then issues the loan note to the bank."""
         ref = application_ref(application_id)
-        audit = await self._record_once(ref, AuditEventType.APPROVED, officer_uid, snapshot)
+        audit = await self._record_once(
+            ref, AuditEventType.APPROVED, officer_uid, snapshot
+        )
 
         token_id = await self._ledger.loan_id_of(ref)
         mint_tx: ChainTxModel | None = None
@@ -99,7 +108,10 @@ class LedgerService:
         snapshot: Mapping[str, Any],
     ) -> LedgerReceiptModel:
         """Decline or conditional approval: recorded in the registry, no loan note."""
-        if outcome not in (AuditEventType.DECLINED, AuditEventType.CONDITIONALLY_APPROVED):
+        if outcome not in (
+            AuditEventType.DECLINED,
+            AuditEventType.CONDITIONALLY_APPROVED,
+        ):
             raise ValueError(
                 "record_decision() is for Declined / ConditionallyApproved; "
                 "use approve_and_mint() or the lifecycle methods for the rest"
@@ -115,7 +127,9 @@ class LedgerService:
     ) -> LedgerReceiptModel:
         """The bank disbursed the money. The snapshot should describe the disbursement
         (amount, date, transfer reference); its hash is also used as disbursementRef."""
-        return await self._transition(application_id, AuditEventType.FUNDED, officer_uid, snapshot)
+        return await self._transition(
+            application_id, AuditEventType.FUNDED, officer_uid, snapshot
+        )
 
     async def cancel(
         self, application_id: str, *, officer_uid: str, snapshot: Mapping[str, Any]
@@ -140,12 +154,31 @@ class LedgerService:
 
     # ------------------------------------------------------------------ verification
 
-    async def verify(self, application_id: str, record_index: int, snapshot_json: str) -> bool:
+    async def verify(
+        self, application_id: str, record_index: int, snapshot_json: str
+    ) -> bool:
         """True if `snapshot_json` (from Firestore or the audit pack) is exactly what was
         recorded. Hashes the stored text itself, never a re-serialized version of it."""
         return await self._ledger.verify(
             application_ref(application_id), record_index, sha256_text(snapshot_json)
         )
+
+    async def read_record(
+        self, application_id: str, record_index: int
+    ) -> OnChainRecordModel | None:
+        """The record as stored in AuditRegistry, or None if it does not exist there."""
+        ref = application_ref(application_id)
+        if record_index >= await self._ledger.record_count(ref):
+            return None
+        return await self._ledger.get_record(ref, record_index)
+
+    @property
+    def chain_id(self) -> int:
+        return self._ledger.chain_id
+
+    @property
+    def registry_address(self) -> str:
+        return self._ledger.registry_address
 
     # ---------------------------------------------------------------------- internal
 
@@ -176,13 +209,17 @@ class LedgerService:
         if current != target:  # equal on a retry: already done
             match event:
                 case AuditEventType.FUNDED:
-                    loan_tx = await self._ledger.mark_funded(token_id, from_hex(audit.doc_hash))
+                    loan_tx = await self._ledger.mark_funded(
+                        token_id, from_hex(audit.doc_hash)
+                    )
                 case AuditEventType.CANCELLED:
                     loan_tx = await self._ledger.cancel_loan(token_id)
                 case AuditEventType.CLOSED:
                     loan_tx = await self._ledger.close_loan(token_id, reason)
 
-        return self._receipt(ref, audit, token_id=token_id, loan_status=target, loan_tx=loan_tx)
+        return self._receipt(
+            ref, audit, token_id=token_id, loan_status=target, loan_tx=loan_tx
+        )
 
     async def _record_once(
         self,
@@ -199,13 +236,19 @@ class LedgerService:
         for index in range(await self._ledger.record_count(ref)):
             existing = await self._ledger.get_record(ref, index)
             if existing.event_type == event and existing.doc_hash == digest:
-                return self._audit_entry(event, index, digest, snapshot_json, existing.timestamp)
+                return self._audit_entry(
+                    event, index, digest, snapshot_json, existing.timestamp
+                )
 
         index, tx = await self._ledger.record(
             ref, event, digest, person_ref(officer_uid, self._salt)
         )
-        written = await self._ledger.get_record(ref, index)  # block time of the new record
-        return self._audit_entry(event, index, digest, snapshot_json, written.timestamp, tx)
+        written = await self._ledger.get_record(
+            ref, index
+        )  # block time of the new record
+        return self._audit_entry(
+            event, index, digest, snapshot_json, written.timestamp, tx
+        )
 
     @staticmethod
     def _audit_entry(

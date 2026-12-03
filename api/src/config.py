@@ -9,8 +9,8 @@ NOTE: real environment variables override local `.env`; pydentic-settings does n
 from enum import StrEnum
 from functools import lru_cache
 from typing import Literal
-from pydantic import SecretStr
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # default name of the Firestore database is "(default)"; does not depend on type (standard / enterprise)
@@ -101,6 +101,7 @@ class Config(BaseSettings):
             if self.use_emulators
             else self.firestore_prod_database_name
         )
+
 
 @lru_cache  # allows Config object to be created only once, the first time it's called
 def get_config() -> Config:

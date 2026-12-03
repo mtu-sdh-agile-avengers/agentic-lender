@@ -2,9 +2,9 @@ import datetime
 from typing import ClassVar, Self
 
 from pydantic import BaseModel, Field
-from src.blockchain.models import LoanChainModel
 
 from src.auth.enums import UserRole
+from src.blockchain.models import LoanChainModel
 from src.loan_applications import calculations
 from src.loan_applications.enums import (
     BerRating,

@@ -61,7 +61,13 @@ def test_nan_is_rejected():
 
 @pytest.mark.parametrize(
     ("euro", "cents"),
-    [(300000, 30_000_000), (300000.0, 30_000_000), ("0.1", 10), (0.1, 10), (1.005, 101)],
+    [
+        (300000, 30_000_000),
+        (300000.0, 30_000_000),
+        ("0.1", 10),
+        (0.1, 10),
+        (1.005, 101),
+    ],
 )
 def test_euro_to_cents(euro, cents):
     assert euro_to_cents(euro) == cents

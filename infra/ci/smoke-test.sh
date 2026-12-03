@@ -2,8 +2,9 @@
 # End-to-end check of the Docker Compose stack (emulator mode), as the clients use it:
 #   emulator sign-in -> ID token -> AL-Core /users/me -> Firestore profile
 #   AL-Core -> AI engine: reachable, X-Internal-Key accepted, model loaded
+#   AL-Core -> local chain: contracts deployed, AL-Core wallet has its roles
 #
-# Expects `docker compose up -d --wait firebase ai api` and the seed to have run.
+# Expects firebase, ai, chain (+ chain-deploy) and api running and the seed to have run.
 # Used by .github/workflows/ci.yml; works locally too (Git Bash, macOS, Linux).
 set -euo pipefail
 
@@ -18,6 +19,9 @@ deps=$(curl -fsS "$API/health/dependencies")
 echo "$deps"
 [ "$(echo "$deps" | json 'd["ai_engine_client"]["internal_key_accepted"]')" = "True" ] || { echo "AI engine rejected the internal key"; exit 1; }
 [ "$(echo "$deps" | json 'd["ai_engine_client"]["model_loaded"]')" = "True" ] || { echo "AI engine has no model"; exit 1; }
+
+echo "== AL-Core -> local chain (AuditRegistry + LoanNote)"
+[ "$(echo "$deps" | json 'd["blockchain"].get("recorder_role") and d["blockchain"].get("operator_role")')" = "True" ] || { echo "AL-Core cannot use the contracts"; exit 1; }
 
 check_role() {
   local email=$1 expected=$2 token profile role

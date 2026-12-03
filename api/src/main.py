@@ -13,6 +13,7 @@ from src.ai_engine_client.dependencies import AIEngineClientDep
 from src.assessments.v1.router import router as assessments_router
 from src.audit_packs.v1.router import router as audit_packs_router
 from src.blockchain.dependencies import get_ledger_gateway
+from src.blockchain.exceptions import BlockchainError
 from src.blockchain.v1.router import router as blockchain_router
 from src.config import get_config
 from src.conversations.v1.router import router as conversations_router
@@ -107,8 +108,8 @@ async def health_dependencies(request: Request, ai_engine: AIEngineClientDep):
         else:
             chain_status = await ledger.status()
             blockchain, chain_ok = chain_status.model_dump(), chain_status.ok
-    except Exception as exc:  # e.g. deployment file missing; must not break the health check
-        blockchain, chain_ok = {"configured": True, "error": f"{type(exc).__name__}: {exc}"}, False
+    except BlockchainError as exc:  # e.g. deployment file missing or unreadable
+        blockchain, chain_ok = {"configured": True, "error": exc.detail}, False
 
     healthy = ai_status.reachable and ai_status.internal_key_accepted and chain_ok
     return {
