@@ -10,6 +10,7 @@
 #   9099  Firebase Auth emulator
 #   8080  Firestore emulator
 #   4000  Emulator UI          http://localhost:4000
+#   8545  Local blockchain     Hardhat node, chain ID 31337 (contracts redeployed on every `up`)
 #
 # Mobile runs outside Docker (Android Studio); the Android emulator reaches
 # these ports on the host at 10.0.2.2.
@@ -84,8 +85,18 @@ services:
   api:
     build: ./api
     image: agentic-lender/api:dev
-    environment: *api-env
-    volumes: *firebase-secrets
+    environment:
+      <<: *api-env
+      CHAIN_RPC_URL: http://chain:8545
+      CHAIN_DEPLOYMENT_FILE: /deployments/deployment.31337.json
+      # Hardhat dev account #1: publicly known key, LOCAL CHAIN ONLY
+      CHAIN_OPERATOR_PRIVATE_KEY: ${CHAIN_OPERATOR_PRIVATE_KEY:-0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d}
+      # Hardhat dev account #0 (admin wallet, acts as the bank treasury locally)
+      CHAIN_NOTE_HOLDER: ${CHAIN_NOTE_HOLDER:-0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266}
+      CHAIN_REF_SALT: ${CHAIN_REF_SALT:-al-dev-salt}
+    volumes:
+      - ./api/secrets:/run/secrets/firebase:ro
+      - chain-deployments:/deployments:ro
     ports:
       - "8000:8000"
     depends_on:
@@ -93,6 +104,8 @@ services:
         condition: service_healthy
       ai:
         condition: service_started   # AL-Core starts without it; /health/dependencies reports it
+      chain-deploy:
+        condition: service_completed_successfully
 
   # AL-AI Engine: valuation model + agent committee. Only AL-Core calls it.
   ai:
@@ -118,6 +131,49 @@ services:
       - hf-cache:/home/app/.cache/huggingface   # model downloaded once, reused
     ports:
       - "127.0.0.1:8001:8001"   # internal service: reachable from this machine only
+
+  # Local blockchain: Hardhat node with 20 pre-funded dev accounts. State is in memory:
+  # every `docker compose up` starts an empty chain, and chain-deploy redeploys the contracts.
+  chain:
+    image: node:24-alpine
+    working_dir: /app
+    command: [ "sh", "-c", "npm install --no-audit --no-fund && npx hardhat node --hostname 0.0.0.0 --port 8545" ]
+    volumes:
+      - ./chain:/app
+      - chain-node-modules:/app/node_modules   # Linux node_modules, separate from the host's
+      - chain-cache:/root/.cache               # solc compilers, downloaded once
+    ports:
+      - "8545:8545"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- --header='Content-Type: application/json' --post-data='{\"jsonrpc\":\"2.0\",\"method\":\"eth_chainId\",\"params\":[],\"id\":1}' http://127.0.0.1:8545 >/dev/null || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 60s   # first start runs npm install
+
+  # One-shot: deploys both contracts, then exports addresses + ABIs to the shared volume.
+  chain-deploy:
+    image: node:24-alpine
+    working_dir: /app
+    command:
+      - sh
+      - -c
+      - >-
+        npx hardhat ignition deploy ignition/modules/AgenticLender.ts --network docker --reset &&
+        npx hardhat run scripts/export-deployment.ts --network docker
+    environment:
+      HARDHAT_IGNITION_CONFIRM_RESET: "false"
+      HARDHAT_IGNITION_CONFIRM_DEPLOYMENT: "false"
+      EXPORT_DIR: /deployments
+    volumes:
+      - ./chain:/app
+      - chain-node-modules:/app/node_modules
+      - chain-cache:/root/.cache
+      - chain-deployments:/deployments
+    depends_on:
+      chain:
+        condition: service_healthy
+    restart: "no"
 
   # AL-Web dev server with hot reload. Skip it with:
   #   docker compose up firebase seed api ai
@@ -149,3 +205,6 @@ services:
 volumes:
   hf-cache:
   web-node-modules:
+  chain-node-modules:
+  chain-cache:
+  chain-deployments:

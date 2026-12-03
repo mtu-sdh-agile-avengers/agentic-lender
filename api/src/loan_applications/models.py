@@ -4,6 +4,7 @@ from typing import ClassVar, Self
 from pydantic import BaseModel, Field
 
 from src.auth.enums import UserRole
+from src.blockchain.models import LoanChainModel
 from src.loan_applications import calculations
 from src.loan_applications.enums import (
     BerRating,
@@ -134,6 +135,9 @@ class LoanApplicationModel(BaseModel):
     risk_tier: RiskTier | None = None
 
     decision: UnderwritingDecisionModel | None = None
+
+    # pointers to on-chain data (tx hashes, token ID, audit records); set by POST .../settlement
+    chain: LoanChainModel | None = None
 
     created_at: datetime.datetime = Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC)

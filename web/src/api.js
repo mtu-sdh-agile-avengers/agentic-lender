@@ -79,6 +79,18 @@ export function getLatestAssessment(id) {
   return apiRequest(`${applicationPath(id)}/assessments/latest`);
 }
 
+// POST .../settlement: the assigned underwriter sends the decision to the blockchain (an
+// AuditRegistry record and, for an approval, a LoanNote token). Safe to repeat. Answers with the
+// application, whose `chain` now points at the transactions.
+export function settleLoanApplication(id) {
+  return apiRequest(`${applicationPath(id)}/settlement`, {method: 'POST'});
+}
+// GET .../settlement/verification: AL-Core re-hashes the record and asks AuditRegistry whether
+// it still matches. Anyone who may see the application.
+export function getSettlementVerification(id) {
+  return apiRequest(`${applicationPath(id)}/settlement/verification`);
+}
+
 // Errors from claim, release and starting an assessment.
 export function actionErrorMessage(error) {
   switch (error?.status) {
