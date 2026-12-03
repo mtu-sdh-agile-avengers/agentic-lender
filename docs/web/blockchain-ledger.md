@@ -1,6 +1,6 @@
 # Blockchain ledger (AL-Web)
 
-**Jira:** ALG4-108 (custom feature) · **Author:** Pavlo · **Status:** implemented
+**Jira:** ALG4-108 (custom feature); on-chain part with ALG4-95/96/97/99 · **Author:** Pavlo · **Status:** implemented
 
 Shows how a loan application's data is stored on a blockchain and how it moves between
 states, so brokers, underwriters and auditors can see why the record cannot be quietly changed.
@@ -82,6 +82,36 @@ them).
 
 With *reduce motion* turned on in the system settings everything appears in its final state.
 
+## On the real blockchain
+
+The blocks of the 3D chain are sealed in the browser, one per status change. The underwriter's
+decision itself is also written to the real contracts (AuditRegistry and LoanNote) when the
+assigned underwriter clicks **Send decision to the blockchain** in the *On the blockchain* part of
+the record. How AL-Core does it: [docs/api/blockchain.md](../api/blockchain.md).
+
+![On the blockchain: contracts, loan note, the AuditRegistry record and its check](../imgs/custom-feature/blockchain-onchain-panel.png)
+
+- It shows the network, both contracts, the loan note (token number and status) and every
+  AuditRegistry record with its transaction and block. On Polygon Amoy the hashes link to
+  Polygonscan; on the local chain there is no explorer.
+- **Verify on chain** (also run when the page opens) asks AL-Core to compare the hash in
+  AuditRegistry with the stored snapshot and with the record as it is now: *Matches the chain*,
+  *Changed since it was sealed* or *Not found on this chain* (a restarted local chain; the
+  underwriter can **Send again**).
+- The underwriter-decision block's details show where it sits on the chain (record, block,
+  transaction, hash); the Funded block shows the loan note.
+
+![The decision block's details, anchored on the local chain](../imgs/custom-feature/blockchain-onchain-block.png)
+
+- If the record was changed after the decision was sealed (for example the loan amount, edited
+  directly in the database), the decision block breaks with *Changed after it was sealed* and the
+  verdict above the record says so. Retry checks again.
+
+![The record was changed after the decision was sealed](../imgs/custom-feature/blockchain-onchain-changed.png)
+
+The *Try to change it* panel stays a local demonstration: it edits a copy in the browser and
+never touches AL-Core or the chain.
+
 ## How it works
 
 - `web/src/ledger/ledger.js`: canonical JSON (sorted keys) → SHA-256 with the browser's Web
@@ -94,10 +124,11 @@ With *reduce motion* turned on in the system settings everything appears in its 
   `Seal`, the generative seal (SVG: 36 ticks and 8 coloured segments from the hash).
 - `web/src/ledger/sample.js`: the made-up application for the explorer.
 
-The hashing is real; the chain itself is **simulated in the browser** until the contracts
-exist. When ALG4-96 (loan token: the state) and ALG4-97 (audit registry: the fingerprints) are
-deployed, the blocks can show real transaction hashes and the Verify step can compare against
-the contract instead of the locally built chain. The record fingerprint is already computed
-the way ALG4-124 describes (canonical serialisation, then SHA-256).
+- `web/src/ledger/OnChain.jsx`: *On the blockchain* (settle, verify, records) and the on-chain lines
+  in the block details; `chain.js`: networks, explorer links, labels (covered by `chain.test.js`).
+
+The browser blocks are a model of the history; the decision's hash is real on-chain data, read
+and checked through AL-Core (`POST`/`GET .../settlement`). The record fingerprint in the browser is
+computed the same way as on-chain hashes (canonical serialisation, then SHA-256).
 
 Web Crypto needs a secure context: it works on `https://` (Azure) and on `localhost`.

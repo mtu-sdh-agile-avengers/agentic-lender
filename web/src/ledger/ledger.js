@@ -1,9 +1,10 @@
 // Blockchain ledger of a loan application (ALG4-108).
 //
-// Until the smart contracts exist (ALG4-96 loan token, ALG4-97 audit registry) the chain is
-// built here, in the browser, from the application's real data in AL-Core. The hashing is the
-// real thing (SHA-256 over a canonical JSON form), so the fingerprints, links and tamper checks
-// behave exactly as they would on Ethereum; only the "chain" is simulated.
+// The 3D chain is built here, in the browser, from the application's real status history in
+// AL-Core: one block per status change. The hashing is the real thing (SHA-256 over a canonical
+// JSON form), so the fingerprints, links and tamper checks behave as they would on Ethereum; only
+// this chain is a model. The underwriter's decision itself is written to the real contracts
+// (AuditRegistry, LoanNote) by AL-Core; OnChain.jsx shows and checks that part.
 //
 // What goes on chain: no names, no amounts, no user IDs. Only the application ID, the state,
 // the time, the actor's role, and SHA-256 fingerprints of the off-chain record (Firestore).

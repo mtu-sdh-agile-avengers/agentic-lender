@@ -127,6 +127,7 @@ _STYLES = {
         textColor=FOREST,
         spaceBefore=10,
         spaceAfter=4,
+        keepWithNext=1,  # never the last line of a page
     ),
     "label": ParagraphStyle(
         "label", fontName="Helvetica", fontSize=9, leading=11.5, textColor=MUTED
@@ -144,6 +145,15 @@ _STYLES = {
     ),
     "body": ParagraphStyle(
         "body", fontName="Helvetica", fontSize=9, leading=12, textColor=INK
+    ),
+    # hashes, addresses and JSON: no spaces to break at, so they may break anywhere
+    "code": ParagraphStyle(
+        "code",
+        fontName="Courier",
+        fontSize=8,
+        leading=10,
+        textColor=INK,
+        wordWrap="CJK",
     ),
 }
 
@@ -174,13 +184,17 @@ def _pdf_value(value: Value) -> str:
     return str(raw)
 
 
+def _style_of(value: Value) -> str:
+    return "code" if value.kind is Kind.CODE and value.raw is not None else "cell"
+
+
 def _paragraph(text: str, style: str) -> Paragraph:
     return Paragraph(escape(text).replace("\n", "<br/>"), _STYLES[style])
 
 
 def _fields_table(block: Fields, width: float) -> Table:
     rows = [
-        [_paragraph(label, "label"), _paragraph(_pdf_value(value), "cell")]
+        [_paragraph(label, "label"), _paragraph(_pdf_value(value), _style_of(value))]
         for label, value in block.rows
     ]
     table = Table(rows, colWidths=[52 * mm, width - 52 * mm])
@@ -218,7 +232,8 @@ def _data_table(block: TableBlock, width: float) -> Table:
 
     rows = [[_paragraph(column, "head") for column in block.columns]]
     rows += [
-        [_paragraph(_pdf_value(cell), "cell") for cell in row] for row in block.rows
+        [_paragraph(_pdf_value(cell), _style_of(cell)) for cell in row]
+        for row in block.rows
     ]
     table = Table(rows, colWidths=col_widths, repeatRows=1)
     table.setStyle(
@@ -267,6 +282,9 @@ def render_pdf(content: AuditPackContent) -> bytes:
             story.append(KeepTogether([heading, _fields_table(block, width)]))
         elif isinstance(block, TableBlock):
             story += [heading, _data_table(block, width)]
+        elif isinstance(block, Note) and block.code:
+            # may be long (the JSON hashed on-chain): allowed to run over a page break
+            story += [heading, _paragraph(block.text, "code")]
         elif isinstance(block, Note):
             story.append(KeepTogether([heading, _paragraph(block.text, "body")]))
 

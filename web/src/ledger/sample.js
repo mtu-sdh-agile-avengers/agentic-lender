@@ -55,24 +55,24 @@ export const SAMPLE_STEPS = [
     state: 'Applied',
     title: 'The borrower applies',
     app: 'Bríd submits her application in AL Mobile. AL-Core keeps the full record in Firestore: her name, income, deposit and the property.',
-    chain: 'A loan token is created in state Applied, and the audit registry stores the SHA-256 fingerprint of the application. The chain holds no name and no amounts.',
+    chain: 'The first block seals the SHA-256 fingerprint of the application. The chain holds no name and no amounts.',
   },
   {
     state: 'AI Deliberated',
     title: 'The AI committee assesses it',
     app: 'The AI engine checks affordability, values the property, reads current ECB rates and votes: Medium risk, 80% approval chance.',
-    chain: 'The token moves to AI Deliberated. The new block carries the hash of the block before it: that hash is the chain.',
+    chain: 'The new block carries the hash of the block before it: that hash is the chain.',
   },
   {
     state: 'Underwriter Approved',
     title: 'The underwriter decides',
     app: 'The underwriter approves with two conditions. The decision is saved with the application.',
-    chain: 'The decision\'s fingerprint is anchored in this block. Anyone can later prove the decision was not edited after the fact.',
+    chain: 'AL-Core writes the decision\'s SHA-256 to the AuditRegistry contract and issues a LoanNote token to the bank. Anyone can later prove the decision was not edited after the fact.',
   },
   {
     state: 'Funded',
     title: 'The bank pays out',
     app: 'The money is released and the mortgage starts.',
-    chain: 'The token reaches Funded. Bank, broker and auditor now share one record that no single party can rewrite.',
+    chain: 'The LoanNote token moves to Funded. Bank, broker and auditor now share one record that no single party can rewrite.',
   },
 ];

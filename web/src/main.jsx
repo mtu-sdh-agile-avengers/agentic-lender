@@ -343,7 +343,7 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
 
   // Re-reads the application without a loading screen, e.g. when an AI run moves it to "AI Deliberated".
   function refreshApplication(){
-    getLoanApplication(applicationId).then(data=>setResult(current=>({...current,data}))).catch(()=>{});
+    return getLoanApplication(applicationId).then(data=>setResult(current=>({...current,data}))).catch(()=>{});
   }
   const assessment=useLatestAssessment(applicationId,refreshApplication);
 
@@ -427,7 +427,7 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
         <time dateTime={change.changedAt}>{formatDateTime(change.changedAt)}</time><strong>{change.status}</strong><span>by {actor(change.changedById)}</span>
       </li>)}</ol>
     </Card>
-    <LedgerView application={a}/>
+    <LedgerView application={a} currentUid={currentUid} onSettled={refreshApplication}/>
   </>;
 }
 
