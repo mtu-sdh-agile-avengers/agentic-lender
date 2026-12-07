@@ -10,6 +10,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # default name of the Firestore database is "(default)"; does not depend on type (standard / enterprise)
@@ -52,6 +53,25 @@ class Config(BaseSettings):
     ai_engine_url: str = "http://localhost:8001"
     internal_api_key: str = ""
 
+    # --- blockchain ledger (src/blockchain); empty deployment file or key = ledger disabled
+    # JSON-RPC node: local Hardhat node, docker `chain` service, or an Amoy RPC provider
+    chain_rpc_url: str = "http://127.0.0.1:8545"
+
+    # `deployment.<chainId>.json` exported by chain/scripts/export-deployment.ts (addresses + ABIs)
+    chain_deployment_file: str = ""
+
+    # AL-Core wallet; holds RECORDER_ROLE and OPERATOR_ROLE and pays for gas. SECRET.
+    chain_operator_private_key: SecretStr = SecretStr("")
+
+    # bank wallet that receives the loan notes (ERC-721 tokens)
+    chain_note_holder: str = ""
+
+    # salt for borrower / officer refs; never change it once data is on-chain. SECRET.
+    chain_ref_salt: SecretStr = SecretStr("")
+
+    # how long to wait for a transaction to be mined
+    chain_tx_timeout_seconds: float = 120.0
+
     # Stripe (payments, ALG4-101). Empty = payments are switched off (endpoints answer 503).
     # Outside production only test-mode keys (sk_test_..., pk_test_...) are accepted, so no real money can move.
     # ref: docs/api/payments.md
@@ -73,7 +93,7 @@ class Config(BaseSettings):
             return self.firebase_mode == FirebaseMode.EMULATOR
         return self.run_mode == RunMode.DEV
 
-    # required, since prod database has differenet name (is not default one)
+    # required, since prod database has different name (is not default one)
     @property
     def firestore_database_name(self) -> str:
         return (

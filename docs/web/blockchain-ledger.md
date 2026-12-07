@@ -1,11 +1,11 @@
 # Blockchain ledger (AL-Web)
 
-**Jira:** ALG4-108 (custom feature) · **Author:** Pavlo · **Status:** implemented
+**Jira:** ALG4-108 (custom feature); on-chain part with ALG4-95/96/97/99 · **Author:** Pavlo · **Status:** implemented
 
 Shows how a loan application's data is stored on a blockchain and how it moves between
 states, so brokers, underwriters and auditors can see why the record cannot be quietly changed.
 
-![Ledger in the Loan File](../imgs/blockchain-ledger-loan-file.png)
+![Ledger in the Loan File](../imgs/custom-feature/blockchain-ledger-loan-file.png)
 
 ## Where to find it
 
@@ -22,7 +22,7 @@ At the top of the record, each stage of the loan (application sealed, AI assessm
 underwriter decision, funded) is a glass block in a 3D scene, tied to the next by a glowing
 beam. It is built with three.js through react-three-fiber.
 
-![The 3D chain of a loan in progress](../imgs/blockchain-3d-chain.png)
+![The 3D chain of a loan in progress](../imgs/custom-feature/blockchain-3d-chain.png)
 
 - **Appear:** blocks rise one after another, beams grow between them, the camera moves in.
 - **Idle:** blocks float slightly and energy particles run along live beams.
@@ -38,9 +38,9 @@ beam. It is built with three.js through react-three-fiber.
   under two seconds. A message with **Retry** appears above it; when the stage recovers the
   halves fly back together.
 
-![A block's details: its seal and the hashes that tie it to the block before](../imgs/blockchain-3d-detail.png)
+![A block's details: its seal and the hashes that tie it to the block before](../imgs/custom-feature/blockchain-3d-detail.png)
 
-![The chain breaks where the history was rewritten](../imgs/blockchain-3d-broken.png)
+![The chain breaks where the history was rewritten](../imgs/custom-feature/blockchain-3d-broken.png)
 
 Animations run on the page's own clock, so leaving the section and scrolling back does not
 replay them.
@@ -50,7 +50,7 @@ replay them.
 light surfaces, frosted glass, no glow). The colours live in `THEMES` in
 `BlockchainScene.jsx` and in `.bs-root` / `.bs-root.theme-mist` in `stages.css`.
 
-![The mist theme](../imgs/blockchain-3d-mist.png)
+![The mist theme](../imgs/custom-feature/blockchain-3d-mist.png)
 
 Performance and fallbacks: the 3D code (about 280 KB gzipped) is loaded only when the
 section is about to scroll into view, rendering pauses while it is off screen, and the pixel
@@ -76,11 +76,41 @@ them).
      still carries the old seal, so the chain snaps there. In that block's details the old
      *Previous* hash is crossed out.
 
-![The record's seal before and after adding €1](../imgs/blockchain-ledger-seals.png)
+![The record's seal before and after adding €1](../imgs/custom-feature/blockchain-ledger-seals.png)
 
-![A rewritten block breaks the chain](../imgs/blockchain-ledger-tamper.png)
+![A rewritten block breaks the chain](../imgs/custom-feature/blockchain-ledger-tamper.png)
 
 With *reduce motion* turned on in the system settings everything appears in its final state.
+
+## On the real blockchain
+
+The blocks of the 3D chain are sealed in the browser, one per status change. The underwriter's
+decision itself is also written to the real contracts (AuditRegistry and LoanNote) when the
+assigned underwriter clicks **Send decision to the blockchain** in the *On the blockchain* part of
+the record. How AL-Core does it: [docs/api/blockchain.md](../api/blockchain.md).
+
+![On the blockchain: contracts, loan note, the AuditRegistry record and its check](../imgs/custom-feature/blockchain-onchain-panel.png)
+
+- It shows the network, both contracts, the loan note (token number and status) and every
+  AuditRegistry record with its transaction and block. On Polygon Amoy the hashes link to
+  Polygonscan; on the local chain there is no explorer.
+- **Verify on chain** (also run when the page opens) asks AL-Core to compare the hash in
+  AuditRegistry with the stored snapshot and with the record as it is now: *Matches the chain*,
+  *Changed since it was sealed* or *Not found on this chain* (a restarted local chain; the
+  underwriter can **Send again**).
+- The underwriter-decision block's details show where it sits on the chain (record, block,
+  transaction, hash); the Funded block shows the loan note.
+
+![The decision block's details, anchored on the local chain](../imgs/custom-feature/blockchain-onchain-block.png)
+
+- If the record was changed after the decision was sealed (for example the loan amount, edited
+  directly in the database), the decision block breaks with *Changed after it was sealed* and the
+  verdict above the record says so. Retry checks again.
+
+![The record was changed after the decision was sealed](../imgs/custom-feature/blockchain-onchain-changed.png)
+
+The *Try to change it* panel stays a local demonstration: it edits a copy in the browser and
+never touches AL-Core or the chain.
 
 ## How it works
 
@@ -94,10 +124,11 @@ With *reduce motion* turned on in the system settings everything appears in its 
   `Seal`, the generative seal (SVG: 36 ticks and 8 coloured segments from the hash).
 - `web/src/ledger/sample.js`: the made-up application for the explorer.
 
-The hashing is real; the chain itself is **simulated in the browser** until the contracts
-exist. When ALG4-96 (loan token: the state) and ALG4-97 (audit registry: the fingerprints) are
-deployed, the blocks can show real transaction hashes and the Verify step can compare against
-the contract instead of the locally built chain. The record fingerprint is already computed
-the way ALG4-124 describes (canonical serialisation, then SHA-256).
+- `web/src/ledger/OnChain.jsx`: *On the blockchain* (settle, verify, records) and the on-chain lines
+  in the block details; `chain.js`: networks, explorer links, labels (covered by `chain.test.js`).
+
+The browser blocks are a model of the history; the decision's hash is real on-chain data, read
+and checked through AL-Core (`POST`/`GET .../settlement`). The record fingerprint in the browser is
+computed the same way as on-chain hashes (canonical serialisation, then SHA-256).
 
 Web Crypto needs a secure context: it works on `https://` (Azure) and on `localhost`.

@@ -324,6 +324,7 @@ final decision.
 | assessment_id          | str                         | ?   | core    | ID of the latest related document in assesments (see [assessments](#assessments))                                |
 | risk_tier              | RiskTier                    | ?   | ai      |  `low`, `medium`, `high`; derived from the latest assessment for filtering; null until assessed                  |
 | decision               | dict                        | ?   | client  | Underwriting officer final decision; null until made                                                             |
+| chain                  | dict                        | ?   | core    | Pointers to what AL-Core wrote on the blockchain (see [chain](#chain)); null until the decision is settled       |
 | created_at             | datetime                    | x   | core    | Application creation time stamp                                                                                  |
 | updated_at             | datetime                    | x   | core    | Application details modification time stamp                                                                      |
 
@@ -350,10 +351,28 @@ classDiagram
     assessment_id: str | None
     risk_tier: RiskTier | None
     decision: dict | None
+    chain: dict | None
     created_at: datetime
     updated_at: datetime
   }
 ```
+
+#### chain
+
+Set by `POST /api/v1/loan-applications/{id}/settlement` after the blockchain accepted the transactions (never
+inside a Firestore transaction). Nested map, not a subcollection. Everything on-chain can be found again from it;
+the chain itself holds no personal data. Details: [blockchain.md](blockchain.md).
+
+| field             | type          | req | source | description                                                                                       |
+|-------------------|---------------|-----|--------|---------------------------------------------------------------------------------------------------|
+| chain_id          | int           | x   | core   | 31337 (local Hardhat chain), 80002 (Polygon Amoy)                                                 |
+| registry_address  | str           | x   | core   | AuditRegistry contract address                                                                    |
+| loan_note_address | str           | x   | core   | LoanNote contract address                                                                         |
+| application_ref   | str           | x   | core   | `keccak256(loan_application_id)`, 0x-hex: how the contracts find the application                  |
+| token_id          | int           | ?   | core   | LoanNote token ID; null for a declined application                                                |
+| loan_status       | LoanNoteStatus| ?   | core   | 0 approved, 1 funded, 2 closed, 3 cancelled (the API answers with the name)                       |
+| audit_entries     | dict[]        | x   | core   | One per AuditRegistry record: `event`, `record_index`, `doc_hash`, `snapshot_json` (the exact text whose SHA-256 is on-chain; kept so it can be verified), `recorded_at` (block time), `tx` |
+| loan_txs          | dict[]        | x   | core   | LoanNote transactions (mint, fund, cancel, close): `tx_hash`, `block_number`, `gas_used`           |
 
 #### property_spec
 

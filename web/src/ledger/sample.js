@@ -55,24 +55,24 @@ export const SAMPLE_STEPS = [
     state: 'Applied',
     title: 'The borrower applies',
     app: ['Bríd applies in AL Mobile.', 'Full record stored in Firestore.'],
-    chain: ['Loan token created: Applied.', 'Record\'s SHA-256 fingerprint stored.', 'No names or amounts on-chain.'],
+    chain: ['First block seals the record\'s SHA-256 fingerprint.', 'No names or amounts on-chain.'],
   },
   {
     state: 'AI Deliberated',
     title: 'The AI committee assesses it',
     app: ['AI checks affordability, value and ECB rates.', 'Medium risk, 80% approval chance.'],
-    chain: ['Token: AI Deliberated.', 'New block links to the last by hash.'],
+    chain: ['New block carries the last block\'s hash.', 'Those hashes form the chain.'],
   },
   {
     state: 'Underwriter Approved',
     title: 'The underwriter decides',
     app: ['Approved with two conditions.', 'Saved with the application.'],
-    chain: ['Decision fingerprint anchored here.', 'Anyone can prove it wasn\'t edited.'],
+    chain: ['AL-Core writes the decision\'s SHA-256 to AuditRegistry.', 'The bank gets a LoanNote token.', 'Anyone can prove it wasn\'t edited.'],
   },
   {
     state: 'Funded',
     title: 'The bank pays out',
     app: ['Funds released; mortgage starts.'],
-    chain: ['Token: Funded.', 'Bank, broker and auditor share one tamper-proof record.'],
+    chain: ['LoanNote token: Funded.', 'Bank, broker and auditor share one tamper-proof record.'],
   },
 ];

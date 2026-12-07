@@ -17,6 +17,7 @@ import {
 import {SAMPLE_APPLICATION, SAMPLE_STEPS} from './sample.js';
 import {BlockchainStages} from './BlockchainStages.jsx';
 import {stagesFromLedger} from './stages.js';
+import {OnChainDetail, OnChainPanel, useOnChainCheck} from './OnChain.jsx';
 import {prefersReducedMotion} from '../reducedMotion.js';
 import './ledger.css';
 
@@ -149,7 +150,7 @@ function RecordToSeal({application, edits, documentHash, anchoredHash}) {
 
     <section className="lg-seals">
       <h3><Blocks size={16}/>What the chain keeps</h3>
-      <p>Only its fingerprint, sealed at submission.</p>
+      <p>Only its fingerprint, sealed at submission (in your browser).</p>
       <div className="lg-seal-pair">
         <figure>
           <Seal hash={anchoredHash} size={96}/>
@@ -205,7 +206,7 @@ function TamperPanel({application, blocks, mode, setMode, edits, setEdits, rewri
 // ---------------------------------------------------------------------------
 // The record of one application
 // ---------------------------------------------------------------------------
-export function LedgerView({application, history: historyProp, title = 'Blockchain record', controls = true, onRetry, sceneHeight = 440, theme = 'forest'}) {
+export function LedgerView({application, history: historyProp, title = 'Blockchain record', controls = true, onRetry, sceneHeight = 440, theme = 'forest', currentUid, onSettled}) {
   const history = historyProp ?? application.statusHistory ?? [];
   const [ledger, setLedger] = useState(null);
   const [error, setError] = useState('');
@@ -264,18 +265,25 @@ export function LedgerView({application, history: historyProp, title = 'Blockcha
   }
   function reset() { setEdits({}); setRewrite({index: 0, time: ''}); }
   const rewrittenIndex = mode === 'history' && rewrite.time ? rewrite.index : -1;
+  const chain = application.chain ?? null;
+  const onChain = useOnChainCheck(application);
+  const onChainChanged = Boolean(onChain.check?.entries?.some((entry) => entry.status === 'changed'));
   const renderDetail = useCallback((stage) => {
     const block = stage.blockIndex !== null && stage.blockIndex !== undefined ? view.blocks[stage.blockIndex] : null;
-    if (!block) return <p className="lg-detail-none">No block until this step happens.</p>;
-    return <BlockSeal block={block} total={view.blocks.length} verdict={view.verdicts[stage.blockIndex]} rewritten={stage.blockIndex === rewrittenIndex}/>;
-  }, [view, rewrittenIndex]);
+    const onChain = <OnChainDetail chain={chain} stageId={stage.id}/>;
+    if (!block) return <>{onChain}<p className="lg-detail-none">No block until this step happens.</p></>;
+    return <>
+      <BlockSeal block={block} total={view.blocks.length} verdict={view.verdicts[stage.blockIndex]} rewritten={stage.blockIndex === rewrittenIndex}/>
+      {onChain}
+    </>;
+  }, [view, rewrittenIndex, chain]);
 
   if (error) return <section className="card lg-card"><p className="lg-empty" role="alert">{error}</p></section>;
   if (!ledger) return <section className="card lg-card"><p className="lg-empty" role="status">Sealing the record…</p></section>;
 
   const chainOk = view.verdicts.every((v) => v.contentOk && v.linkOk);
   const recordOk = view.documentHash === ledger.documentHash;
-  const allGood = chainOk && recordOk;
+  const allGood = chainOk && recordOk && !onChainChanged;
   const shownBlocks = view.blocks.slice(0, revealed);
   const dirty = Object.keys(edits).length > 0 || Boolean(rewrite.time);
   const stages = stagesFromLedger({
@@ -283,6 +291,7 @@ export function LedgerView({application, history: historyProp, title = 'Blockcha
     application,
     verdicts: view.verdicts.slice(0, revealed),
     blocks: view.blocks,
+    onChainChanged,
   });
 
   return <section className="card lg-card">
@@ -290,13 +299,15 @@ export function LedgerView({application, history: historyProp, title = 'Blockcha
       <div>
         <h2>{title}</h2>
         <p className="lg-sub">Each status change is sealed in a block linked to the one before. No silent edits.</p>
-        <p className="lg-honest">Chain simulated in-browser until contracts deploy; SHA-256 hashes are real.</p>
+        <p className="lg-honest">{chain
+          ? 'Blocks below are sealed in your browser. The decision is also anchored on the real blockchain (see "On the blockchain").'
+          : 'Blocks below are sealed in your browser; SHA-256 hashes are real. The decision is anchored on the real blockchain once sent.'}</p>
       </div>
       {controls && <button className="primary" onClick={replay} disabled={replaying}><Play size={16}/>{replaying ? 'Replaying…' : 'Replay history'}</button>}
     </header>
 
     {view.blocks.length === 0 && <p className="lg-empty">No blocks yet. The first is sealed on submission.</p>}
-    <BlockchainStages stages={stages} height={sceneHeight} theme={theme} onRetry={dirty ? reset : onRetry} renderDetail={renderDetail}/>
+    <BlockchainStages stages={stages} height={sceneHeight} theme={theme} onRetry={dirty ? reset : onChainChanged ? onChain.verify : onRetry} renderDetail={renderDetail}/>
     <p className="lg-hint">Click a block for its seal and hashes.</p>
 
     {replaying ? <div className="lg-verdict busy" role="status" aria-live="polite">
@@ -306,6 +317,7 @@ export function LedgerView({application, history: historyProp, title = 'Blockcha
       <p>
         {allGood && <><strong>Intact:</strong> {shownBlocks.length} block{shownBlocks.length === 1 ? '' : 's'} linked, record matches its seal.</>}
         {!recordOk && <><strong>Record changed after sealing.</strong> Fingerprints no longer match.</>}
+        {onChainChanged && <><strong>Record changed after the decision was sealed on-chain.</strong> AuditRegistry still holds the original hash (see "On the blockchain").</>}
         {!chainOk && <><strong>Block {rewrittenIndex + 1} was rewritten;</strong> the chain breaks at block {rewrittenIndex + 2}. Hiding it means re-sealing all later blocks on every copy.</>}
       </p>
     </div>}
@@ -314,7 +326,7 @@ export function LedgerView({application, history: historyProp, title = 'Blockcha
     {controls && view.blocks.length > 0 && <TamperPanel application={application} blocks={ledger.blocks} mode={mode}
       setMode={(m) => { reset(); setMode(m); }} edits={edits} setEdits={setEdits} rewrite={rewrite} setRewrite={setRewrite} onReset={reset} dirty={dirty}/>}
 
-    <p className="lg-foot">Next: loan token (ALG4-96) for state, audit registry (ALG4-97) for fingerprints.</p>
+    {onSettled && <OnChainPanel application={application} currentUid={currentUid} onSettled={onSettled} onChain={onChain}/>}
   </section>;
 }
 
