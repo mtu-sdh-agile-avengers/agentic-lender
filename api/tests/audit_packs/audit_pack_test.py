@@ -3,6 +3,7 @@
 import asyncio
 import csv
 import dataclasses
+import hashlib
 import io
 
 import pytest
@@ -12,11 +13,14 @@ from src.audit_packs.dependencies import get_audit_pack_service
 from src.audit_packs.exceptions import AuditPackNotAvailableError
 from src.audit_packs.rendering import render_csv, render_pdf
 from src.audit_packs.service import AuditPackService
+from src.blockchain.service import LedgerService
+from src.blockchain.settlement import SettlementService
 from src.loan_applications.exceptions import (
     LoanApplicationAccessError,
     LoanApplicationNotFoundError,
 )
 from tests import fakes
+from tests.blockchain.fakes import FakeLedger
 
 URL = "/api/v1/loan-applications/app-1/audit-pack"
 
@@ -137,3 +141,40 @@ def test_route_status_codes():
     with client() as c:
         assert c.get(URL, params={"format": "xlsx"}).status_code == 422
         assert c.get("/api/v1/loan-applications/missing/audit-pack").status_code == 404
+
+
+# ---------------------------------------------------------------- on-chain settlement
+
+
+def settled_pack():
+    """The decided sample application after POST .../settlement on a fake chain."""
+    applications = fakes.FakeApplications(fakes.application(decided=True))
+    assessments = fakes.FakeAssessments(fakes.assessment(), steps=fakes.STEPS)
+    settlement = SettlementService(
+        applications,
+        assessments,
+        LedgerService(FakeLedger(), note_holder="0xBank", ref_salt="salt"),
+    )
+    asyncio.run(settlement.settle(fakes.user(fakes.OFFICER), "app-1"))
+    service = AuditPackService(applications, fakes.FakeUsers(), assessments)
+    return asyncio.run(service.build(fakes.user(fakes.OFFICER), "app-1"))
+
+
+def test_pack_without_settlement_says_so():
+    rows = csv_rows(build())
+    [row] = [row for row in rows if row[0] == "Blockchain settlement"]
+    assert row[2].startswith("Not settled on-chain yet")
+
+
+def test_pack_carries_the_on_chain_record_and_the_hashed_text():
+    pack = settled_pack()
+    rows = csv_rows(pack)
+    by_field = {(row[0], row[1]): row[2] for row in rows}
+
+    assert by_field[("Blockchain settlement", "Loan note (ERC-721)")] == "#1 (Approved)"
+    doc_hash = by_field[("On-chain record #0: approved", "Document hash (SHA-256)")]
+    assert doc_hash == pack.application.chain.audit_entries[0].doc_hash
+    [snapshot] = [row[2] for row in rows if row[0].startswith("Snapshot of record #0")]
+    # anyone can re-hash the text from the pack and compare it with AuditRegistry
+    assert "0x" + hashlib.sha256(snapshot.encode("utf-8")).hexdigest() == doc_hash
+    assert render_pdf(build_content(pack)).startswith(b"%PDF")

@@ -53,9 +53,13 @@ Both formats contain the same sections, in this order:
    risk score, approval chance
 9. **Committee votes**: each model's vote and reason
 10. **Reasoning steps**: the agents' steps in order
-11. **Integrity**: the fingerprint and how it is computed
+11. **Blockchain settlement**: network, AuditRegistry and LoanNote addresses, the application's on-chain reference and
+    loan note; then, for every AuditRegistry record, its block time, block, transaction and document hash, followed by
+    the exact snapshot text whose SHA-256 that hash is ([blockchain.md](blockchain.md))
+12. **Integrity**: the fingerprint and how it is computed
 
-If the AI committee was never asked, sections 7-10 are replaced by one line saying so.
+If the AI committee was never asked, sections 7-10 are replaced by one line saying so. If the decision was not sent
+to the blockchain yet, section 11 is one line saying so.
 
 ### CSV
 
@@ -81,13 +85,18 @@ fingerprint and page number are in the footer of every page.
 `X-Audit-Pack-SHA256` (and the *Integrity* section) is the SHA-256 of the canonical JSON (sorted keys, no spaces) of
 the loan application document, its latest assessment and the reasoning steps. Who downloaded the pack and when are
 not part of it, so the same record always gives the same fingerprint and any change gives a different one: two packs
-with the same fingerprint describe exactly the same data. When the audit registry contract (ALG4-97) is deployed, this
-is the value to anchor on chain.
+with the same fingerprint describe exactly the same data.
+
+The pack fingerprint is not on-chain itself (it changes with every later edit, e.g. when the loan is funded). What is
+on-chain is the hash of the **decision snapshot** (section 11): to check a pack independently, take the snapshot text
+from the CSV (the PDF wraps long lines), compute its SHA-256 and compare it with the document hash, and that with
+`AuditRegistry.verify(applicationRef, recordIndex, hash)` or `GET .../settlement/verification`.
 
 ## Mocks
 
 [`mocks/audit-pack-sample.pdf`](mocks/audit-pack-sample.pdf) and [`mocks/audit-pack-sample.csv`](mocks/audit-pack-sample.csv)
-are packs of a made-up approved application, produced by the real renderers. Regenerate them after changing the pack:
+are packs of a made-up approved application, produced by the real renderers; it is shown as settled on the local
+chain (its snapshot and hash are real, its transaction hashes made up). Regenerate them after changing the pack:
 
 ```bash
 cd api

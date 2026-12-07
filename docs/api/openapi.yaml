@@ -728,6 +728,68 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/loan-applications/{loan_application_id}/settlement:
+    post:
+      tags:
+      - blockchain
+      summary: Settle Loan Application
+      description: 'Writes the underwriting decision on-chain: an audit record in AuditRegistry and, for an approval, a LoanNote
+        token. Only the assigned bank officer. Safe to repeat.'
+      operationId: settle_loan_application_api_v1_loan_applications__loan_application_id__settlement_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: loan_application_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Loan Application Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoanApplicationResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/loan-applications/{loan_application_id}/settlement/verification:
+    get:
+      tags:
+      - blockchain
+      summary: Verify Loan Application
+      description: 'Checks every on-chain record of the application: the hash in AuditRegistry against the snapshot stored
+        in Firestore and, for the underwriting decision, against the snapshot rebuilt from the record as it is now. `status`
+        per record: `verified`, `changed` or `missing` (not on the chain AL-Core is connected to). Anyone who may see the
+        application.'
+      operationId: verify_loan_application_api_v1_loan_applications__loan_application_id__settlement_verification_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: loan_application_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Loan Application Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettlementVerificationResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/support-tickets:
     post:
       tags:
@@ -1190,6 +1252,90 @@ components:
       - finishedAt
       title: AssessmentSummaryResponse
       description: Short summary of the latest AI committee run; the full reasoning is at `.../assessments/latest`.
+    AuditCheckResponse:
+      properties:
+        event:
+          type: string
+          title: Event
+        recordIndex:
+          type: integer
+          title: Recordindex
+        txHash:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Txhash
+        blockNumber:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Blocknumber
+        recordedAt:
+          type: string
+          format: date-time
+          title: Recordedat
+        onChainHash:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Onchainhash
+        storedHash:
+          type: string
+          title: Storedhash
+        currentHash:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Currenthash
+        status:
+          $ref: '#/components/schemas/AuditCheckStatus'
+      type: object
+      required:
+      - event
+      - recordIndex
+      - txHash
+      - blockNumber
+      - recordedAt
+      - onChainHash
+      - storedHash
+      - currentHash
+      - status
+      title: AuditCheckResponse
+      description: One on-chain audit record of an application, checked against AuditRegistry.
+    AuditCheckStatus:
+      type: string
+      enum:
+      - verified
+      - changed
+      - missing
+      title: AuditCheckStatus
+    AuditEntryResponse:
+      properties:
+        event:
+          type: string
+          title: Event
+        recordIndex:
+          type: integer
+          title: Recordindex
+        docHash:
+          type: string
+          title: Dochash
+        recordedAt:
+          type: string
+          format: date-time
+          title: Recordedat
+        tx:
+          anyOf:
+          - $ref: '#/components/schemas/ChainTxResponse'
+          - type: 'null'
+      type: object
+      required:
+      - event
+      - recordIndex
+      - docHash
+      - recordedAt
+      - tx
+      title: AuditEntryResponse
     AuditPackFormat:
       type: string
       enum:
@@ -1255,6 +1401,23 @@ components:
       - email
       - phone
       title: BorrowerInfoResponse
+    ChainTxResponse:
+      properties:
+        txHash:
+          type: string
+          title: Txhash
+        blockNumber:
+          type: integer
+          title: Blocknumber
+        gasUsed:
+          type: integer
+          title: Gasused
+      type: object
+      required:
+      - txHash
+      - blockNumber
+      - gasUsed
+      title: ChainTxResponse
     ConversationCreateBody:
       properties:
         loanApplicationId:
@@ -1495,6 +1658,10 @@ components:
           anyOf:
           - $ref: '#/components/schemas/UnderwritingDecisionResponse'
           - type: 'null'
+        chain:
+          anyOf:
+          - $ref: '#/components/schemas/LoanChainResponse'
+          - type: 'null'
         createdAt:
           type: string
           format: date-time
@@ -1536,6 +1703,56 @@ components:
       - Funded
       - Closed
       title: LoanApplicationStatus
+    LoanChainResponse:
+      properties:
+        chainId:
+          type: integer
+          title: Chainid
+        registryAddress:
+          type: string
+          title: Registryaddress
+        loanNoteAddress:
+          type: string
+          title: Loannoteaddress
+        applicationRef:
+          type: string
+          title: Applicationref
+        tokenId:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Tokenid
+        loanStatus:
+          anyOf:
+          - type: string
+            enum:
+            - approved
+            - funded
+            - closed
+            - cancelled
+          - type: 'null'
+          title: Loanstatus
+        auditEntries:
+          items:
+            $ref: '#/components/schemas/AuditEntryResponse'
+          type: array
+          title: Auditentries
+        loanTxs:
+          items:
+            $ref: '#/components/schemas/ChainTxResponse'
+          type: array
+          title: Loantxs
+      type: object
+      required:
+      - chainId
+      - registryAddress
+      - loanNoteAddress
+      - applicationRef
+      - tokenId
+      - loanStatus
+      - auditEntries
+      - loanTxs
+      title: LoanChainResponse
     LoanDocumentResponse:
       properties:
         documentId:
@@ -1647,6 +1864,10 @@ components:
         decision:
           anyOf:
           - $ref: '#/components/schemas/UnderwritingDecisionResponse'
+          - type: 'null'
+        chain:
+          anyOf:
+          - $ref: '#/components/schemas/LoanChainResponse'
           - type: 'null'
         createdAt:
           type: string
@@ -2125,6 +2346,49 @@ components:
       - Medium
       - High
       title: RiskTier
+    SettlementVerificationResponse:
+      properties:
+        settled:
+          type: boolean
+          title: Settled
+        verified:
+          type: boolean
+          title: Verified
+        checkedAt:
+          type: string
+          format: date-time
+          title: Checkedat
+        chainId:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Chainid
+        network:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Network
+        registryAddress:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Registryaddress
+        entries:
+          items:
+            $ref: '#/components/schemas/AuditCheckResponse'
+          type: array
+          title: Entries
+      type: object
+      required:
+      - settled
+      - verified
+      - checkedAt
+      - chainId
+      - network
+      - registryAddress
+      - entries
+      title: SettlementVerificationResponse
+      description: '`GET .../settlement/verification`: is the application''s record still what the chain holds?'
     SignInProvider:
       type: string
       enum:
