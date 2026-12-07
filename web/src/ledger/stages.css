@@ -1,22 +1,24 @@
 /* <BlockchainStages> (ALG4-108): the 3D chain, its HTML overlays, and the 2D fallback. */
-/* "forest" (default): deep brand green; "mist": the site's light surfaces. Keep in sync with THEMES in BlockchainScene.jsx. */
+/* "forest" (default): deep brand green; "mist": the site's light surfaces. Plant palette: greens with the brand's warm accent.
+   Keep in sync with THEMES in BlockchainScene.jsx (text colours here are a little darker on light surfaces, for WCAG AA). */
 .bs-root {
-  --bs-bg: #12301f;
-  --bs-bg-top: #1b4630;
-  --bs-success: #3cf2a0;
-  --bs-processing: #3cc8f2;
-  --bs-pending: #7fa592;
-  --bs-failed: #ff4d6a;
+  --bs-bg: #10291b;
+  --bs-bg-top: #1a4430;
+  --bs-success: #62d68f;
+  --bs-processing: #f2a65e;
+  --bs-pending: #8fb09c;
+  --bs-failed: #f07a68;
   --bs-text: #e8f5ee;
   --bs-muted: #9fc0b0;
   --bs-surface: rgba(14, 40, 27, .7);
   --bs-panel: rgba(13, 37, 25, .9);
   --bs-border: rgba(159, 192, 176, .3);
   --bs-border-strong: rgba(232, 245, 238, .6);
-  --bs-off: #2f4d3d;
-  --bs-error-bg: rgba(52, 12, 22, .86);
-  --bs-error-text: #ffdbe2;
-  --bs-reason: #ffb3c1;
+  --bs-off: #6b6650;
+  --bs-error-bg: rgba(52, 24, 16, .88);
+  --bs-error-text: #ffe1d9;
+  --bs-reason: #ffb8a8;
+  --bs-retry-bg: #b3402f;
   --bs-tip-bg: rgba(232, 245, 238, .96);
   --bs-tip-text: #123222;
   --bs-glow: 1;
@@ -25,20 +27,21 @@
 .bs-root.theme-mist {
   --bs-bg: #e6f3ec;
   --bs-bg-top: #f6fbf8;
-  --bs-success: #258444;
-  --bs-processing: #1b8fb0;
-  --bs-pending: #6d8a7b;
-  --bs-failed: #c43d55;
+  --bs-success: #246f3d;
+  --bs-processing: #a14f22;
+  --bs-pending: #566f62;
+  --bs-failed: #a8392f;
   --bs-text: #183d2b;
   --bs-muted: #567062;
   --bs-surface: rgba(255, 255, 255, .82);
   --bs-panel: rgba(255, 255, 255, .94);
   --bs-border: rgba(35, 75, 53, .16);
   --bs-border-strong: rgba(35, 75, 53, .45);
-  --bs-off: #c3d3ca;
-  --bs-error-bg: rgba(255, 243, 245, .96);
-  --bs-error-text: #7d1a2c;
-  --bs-reason: #b3233f;
+  --bs-off: #c9c3ae;
+  --bs-error-bg: rgba(255, 245, 241, .96);
+  --bs-error-text: #7a2a20;
+  --bs-reason: #a8392f;
+  --bs-retry-bg: #a8392f;
   --bs-tip-bg: #183d2b;
   --bs-tip-text: #f2faf5;
   --bs-glow: 0;
@@ -63,7 +66,7 @@
 
 .bs-error { display: grid; justify-items: center; gap: 8px; width: 220px; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--bs-failed) 55%, transparent); background: var(--bs-error-bg); backdrop-filter: blur(6px); color: var(--bs-error-text); font: 13px/1.4 Inter, ui-sans-serif, system-ui, sans-serif; text-align: center; animation: bs-error-in .4s ease-out both .9s; }
 .bs-error p { margin: 0; }
-.bs-retry { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 0; border-radius: 999px; background: var(--bs-failed); color: #fff; font: 600 13px Inter, ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+.bs-retry { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 0; border-radius: 999px; background: var(--bs-retry-bg); color: #fff; font: 600 13px Inter, ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
 .bs-retry:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 /* details panel for a clicked block */
@@ -90,7 +93,7 @@
 .bs-flat-tile { display: grid; justify-items: center; gap: 6px; width: 132px; padding: 18px 10px 14px; border-radius: 16px; border: 1.5px solid currentColor; background: linear-gradient(160deg, color-mix(in srgb, var(--bs-text) 10%, transparent), color-mix(in srgb, var(--bs-text) 2%, transparent)); color: var(--bs-pending); font: inherit; cursor: pointer; box-shadow: 0 0 22px -6px currentColor, inset 0 0 18px -10px currentColor; }
 .bs-flat-tile strong { color: var(--bs-text); font-size: 13px; line-height: 1.2; text-align: center; }
 .bs-flat-tile small { font-size: 12px; font-weight: 600; }
-.bs-flat-glyph { width: 30px; height: 30px; border: 1.5px solid currentColor; border-radius: 8px; transform: rotate(45deg); }
+.bs-flat-glyph { width: 30px; height: 30px; border: 1.5px solid currentColor; border-radius: 3px 75% 3px 75%; transform: rotate(-45deg); } /* a leaf */
 .bs-flat-item.success .bs-flat-tile { color: var(--bs-success); }
 .bs-flat-item.processing .bs-flat-tile { color: var(--bs-processing); }
 .bs-flat-item.failed .bs-flat-tile { color: var(--bs-failed); }

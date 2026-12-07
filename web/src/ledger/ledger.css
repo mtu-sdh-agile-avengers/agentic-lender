@@ -171,3 +171,7 @@
 @media (prefers-reduced-motion: reduce) {
   .lg-seal.stamp, .lg-verdict.bad, .lg-step-progress { animation-duration: 1ms; }
 }
+
+/* story steps as short bullet points */
+.lg-points { margin: 0; padding-left: 18px; display: grid; gap: 2px; font-size: 14px; line-height: 1.45; }
+.lg-points li::marker { color: #2f7a4f; }

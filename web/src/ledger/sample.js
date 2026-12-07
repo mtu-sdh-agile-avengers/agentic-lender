@@ -49,30 +49,30 @@ export const SAMPLE_APPLICATION = {
   updatedAt: at('2026-11-19T11:02:55Z'),
 };
 
-// What happens at each step of the explorer, in the app and on chain.
+// What happens at each step of the explorer, in the app and on chain: short bullet points.
 export const SAMPLE_STEPS = [
   {
     state: 'Applied',
     title: 'The borrower applies',
-    app: 'Bríd submits her application in AL Mobile. AL-Core keeps the full record in Firestore: her name, income, deposit and the property.',
-    chain: 'A loan token is created in state Applied, and the audit registry stores the SHA-256 fingerprint of the application. The chain holds no name and no amounts.',
+    app: ['Bríd applies in AL Mobile.', 'Full record stored in Firestore.'],
+    chain: ['Loan token created: Applied.', 'Record\'s SHA-256 fingerprint stored.', 'No names or amounts on-chain.'],
   },
   {
     state: 'AI Deliberated',
     title: 'The AI committee assesses it',
-    app: 'The AI engine checks affordability, values the property, reads current ECB rates and votes: Medium risk, 80% approval chance.',
-    chain: 'The token moves to AI Deliberated. The new block carries the hash of the block before it: that hash is the chain.',
+    app: ['AI checks affordability, value and ECB rates.', 'Medium risk, 80% approval chance.'],
+    chain: ['Token: AI Deliberated.', 'New block links to the last by hash.'],
   },
   {
     state: 'Underwriter Approved',
     title: 'The underwriter decides',
-    app: 'The underwriter approves with two conditions. The decision is saved with the application.',
-    chain: 'The decision\'s fingerprint is anchored in this block. Anyone can later prove the decision was not edited after the fact.',
+    app: ['Approved with two conditions.', 'Saved with the application.'],
+    chain: ['Decision fingerprint anchored here.', 'Anyone can prove it wasn\'t edited.'],
   },
   {
     state: 'Funded',
     title: 'The bank pays out',
-    app: 'The money is released and the mortgage starts.',
-    chain: 'The token reaches Funded. Bank, broker and auditor now share one record that no single party can rewrite.',
+    app: ['Funds released; mortgage starts.'],
+    chain: ['Token: Funded.', 'Bank, broker and auditor share one tamper-proof record.'],
   },
 ];
