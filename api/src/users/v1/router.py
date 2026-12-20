@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Request, status
 
-from src.auth.dependencies import CurrentUserDep
+from src.auth.dependencies import BrokerDep, CurrentUserDep
 from src.rate_limiting import limiter
 from src.users.dependencies import UserServiceDep
-from src.users.v1.schemas import UserCreateBody, UserResponse
+from src.users.v1.schemas import BankOfficerResponse, UserCreateBody, UserResponse
 
 router = APIRouter(prefix="/api/v1/users", tags=["users"])
 
@@ -47,3 +47,22 @@ async def get_me(
 ):
     profile = await service.get_profile(current_user)
     return UserResponse.parse_from_user(current_user, profile)
+
+
+# GET /api/v1/users/bank-officers
+@router.get(
+    "/bank-officers",
+    response_model=list[BankOfficerResponse],
+    status_code=status.HTTP_200_OK,
+    description=(
+        "Returns underwriting bank officers (uid, full name, email) sorted by name, so a broker can pick one "
+        "for `PUT /api/v1/loan-applications/{id}/bank-officer`. Brokers only."
+    ),
+    responses={403: {"description": "Caller is not a broker"}},
+)
+@limiter.limit("30/minute")
+async def get_bank_officers(
+    request: Request, current_user: BrokerDep, service: UserServiceDep
+):
+    officers = await service.get_bank_officers()
+    return [BankOfficerResponse.from_model(officer) for officer in officers]

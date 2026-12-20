@@ -56,3 +56,19 @@ class UserResponse(BaseSchema):
             created_at=user_profile.created_at,
             updated_at=user_profile.updated_at,
         )
+
+
+class BankOfficerResponse(BaseSchema):
+    """
+    Item of the response body of `GET /api/v1/users/bank-officers`.
+
+    Only what a broker needs to pick an underwriter: `uid` goes to `PUT /api/v1/loan-applications/{id}/bank-officer`.
+    """
+
+    uid: str
+    full_name: str | None = None
+    email: str
+
+    @classmethod
+    def from_model(cls, profile: UserProfileModel) -> Self:
+        return cls(uid=profile.uid, full_name=profile.full_name, email=profile.email)
