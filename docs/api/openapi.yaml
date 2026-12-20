@@ -1055,6 +1055,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/valuations:
+    post:
+      tags:
+      - valuations
+      summary: Create Valuation
+      description: Estimates the market asking value of a property with the AI valuation model (AL-AI Engine). With `askingPrice`,
+        also says how far the price is from the estimate. Nothing is saved. Not a valuation for lending purposes. 503 if the
+        AI engine or its model is unavailable.
+      operationId: create_valuation_api_v1_valuations_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValuationCreateBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValuationResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
 components:
   schemas:
     AIDecision:
@@ -1083,6 +1113,25 @@ components:
       - agent
       - summary
       title: AgentStepResponse
+    AskingPriceComparisonResponse:
+      properties:
+        askingPrice:
+          type: integer
+          title: Askingprice
+        gapPercent:
+          type: number
+          title: Gappercent
+          description: Positive means above the estimate
+        overvalued:
+          type: boolean
+          title: Overvalued
+          description: True when more than 10% above the estimate
+      type: object
+      required:
+      - askingPrice
+      - gapPercent
+      - overvalued
+      title: AskingPriceComparisonResponse
     AssessmentResponse:
       properties:
         assessmentId:
@@ -2183,6 +2232,23 @@ components:
       - refunded
       title: PaymentStatus
       description: Lifecycle of a payment; only the Stripe webhook moves it past `pending`.
+    PriceRangeResponse:
+      properties:
+        low:
+          type: integer
+          title: Low
+        high:
+          type: integer
+          title: High
+        basis:
+          type: string
+          title: Basis
+      type: object
+      required:
+      - low
+      - high
+      - basis
+      title: PriceRangeResponse
     PropertySpecBody:
       properties:
         county:
@@ -2884,6 +2950,115 @@ components:
       - msg
       - type
       title: ValidationError
+    ValuationCreateBody:
+      properties:
+        county:
+          $ref: '#/components/schemas/County'
+        floorAreaM2:
+          type: number
+          maximum: 600.0
+          minimum: 20.0
+          title: Flooraream2
+          examples:
+          - 110
+        bedrooms:
+          type: integer
+          maximum: 10.0
+          minimum: 1.0
+          title: Bedrooms
+          examples:
+          - 3
+        bathrooms:
+          type: integer
+          maximum: 10.0
+          minimum: 0.0
+          title: Bathrooms
+          default: 1
+          examples:
+          - 2
+        propertyType:
+          $ref: '#/components/schemas/PropertyType'
+        ber:
+          anyOf:
+          - $ref: '#/components/schemas/BerRating'
+          - type: 'null'
+          description: Omit if the rating is unknown or the property is exempt
+        latitude:
+          anyOf:
+          - type: number
+            maximum: 55.5
+            minimum: 51.4
+          - type: 'null'
+          title: Latitude
+        longitude:
+          anyOf:
+          - type: number
+            maximum: -5.8
+            minimum: -10.6
+          - type: 'null'
+          title: Longitude
+        askingPrice:
+          anyOf:
+          - type: number
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          title: Askingprice
+          examples:
+          - 350000
+      type: object
+      required:
+      - county
+      - floorAreaM2
+      - bedrooms
+      - propertyType
+      title: ValuationCreateBody
+      description: 'Body of `POST /api/v1/valuations` (Fair-Price Checker in AL-Mobile).
+
+
+        Same rules as `ValuationRequest` of AL-AI Engine, so a bad input gets 422 here and never
+
+        reaches the engine. Prices are in whole euros (not cents): the engine works in euros.'
+    ValuationResponse:
+      properties:
+        estimate:
+          type: integer
+          title: Estimate
+          description: Estimated market asking value in EUR
+        range:
+          $ref: '#/components/schemas/PriceRangeResponse'
+        currency:
+          type: string
+          title: Currency
+          default: EUR
+        modelVersion:
+          type: string
+          title: Modelversion
+        coordinatesSource:
+          type: string
+          enum:
+          - request
+          - county_centroid
+          title: Coordinatessource
+        berKnown:
+          type: boolean
+          title: Berknown
+        comparison:
+          anyOf:
+          - $ref: '#/components/schemas/AskingPriceComparisonResponse'
+          - type: 'null'
+        disclaimer:
+          type: string
+          title: Disclaimer
+      type: object
+      required:
+      - estimate
+      - range
+      - modelVersion
+      - coordinatesSource
+      - berKnown
+      - disclaimer
+      title: ValuationResponse
+      description: Answer of AL-AI Engine (`ValuationResponse`), returned in camelCase.
     VoteResponse:
       properties:
         provider:

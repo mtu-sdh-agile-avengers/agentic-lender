@@ -289,3 +289,22 @@ class AIEngineClient:
             return None
 
         return DeliberationJob.model_validate(body)
+
+    async def create_valuation(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Estimates the market value of a property with the AVM (`POST /v1/valuations`).
+
+        The model answers synchronously (one prediction, milliseconds), so no job and no polling.
+
+        Args:
+            spec: `ValuationRequest` of AL-AI Engine in snake_case (built by `valuations.v1.router`).
+
+        Returns:
+            dict[str, Any]: `ValuationResponse` of AL-AI Engine (estimate, range, model version, ...).
+
+        Raises:
+            AIEngineAuthError: `X-Internal-Key` was rejected (INTERNAL_API_KEY differs).
+            AIEngineRejectedError: the engine did not accept the data (e.g. 422); AL-Core validates
+            the same rules first, so this means the two schemas drifted apart.
+            AIEngineUnavailableError: the engine is down, too slow, or the model is not loaded (503).
+        """
+        return await self._request("POST", "/v1/valuations", json=spec)
