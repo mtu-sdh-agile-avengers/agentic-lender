@@ -13,7 +13,9 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest(path, {method = 'GET', body, forceRefresh = false} = {}) {
+// Sends a request with the user's ID token. Throws ApiError when AL-Core is unreachable or
+// answers with an error (its `detail` becomes the message); otherwise returns the response.
+async function authorizedFetch(path, {method = 'GET', body, forceRefresh = false} = {}) {
   const token = await getCurrentIdToken(forceRefresh);
   let response;
   try {
@@ -28,9 +30,16 @@ export async function apiRequest(path, {method = 'GET', body, forceRefresh = fal
   } catch {
     throw new ApiError(0, 'AL-Core is unreachable. Is the API running?');
   }
-  const data = response.status === 204 ? null : await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, data?.detail);
-  return data;
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new ApiError(response.status, data?.detail);
+  }
+  return response;
+}
+
+export async function apiRequest(path, options) {
+  const response = await authorizedFetch(path, options);
+  return response.status === 204 ? null : await response.json().catch(() => null);
 }
 
 // GET /api/v1/users/me: profile record (Firestore) + account data (token)
@@ -77,6 +86,20 @@ export function requestAssessment(id) {
 // AL-Core check the AI engine once, so the page polls it. 404 means it was never assessed.
 export function getLatestAssessment(id) {
   return apiRequest(`${applicationPath(id)}/assessments/latest`);
+}
+
+// POST .../decision: the assigned underwriter approves or declines an "AI Deliberated" application.
+// outcome is "Approved" or "Declined"; a reason is required, conditions (for an approval) are optional.
+// Answers with the application, now "Underwriter Approved" or "Closed".
+export function makeDecision(id, {outcome, reason, conditions = []}) {
+  return apiRequest(`${applicationPath(id)}/decision`, {method: 'POST', body: {outcome, reason, conditions}});
+}
+
+// GET .../audit-pack: the decided application's audit pack as a PDF or CSV file (assigned underwriter
+// only; 409 before the decision). The file itself carries the record's SHA-256 fingerprint.
+export async function downloadAuditPack(id, format = 'pdf') {
+  const response = await authorizedFetch(`${applicationPath(id)}/audit-pack?format=${encodeURIComponent(format)}`);
+  return response.blob();
 }
 
 // POST .../settlement: the assigned underwriter sends the decision to the blockchain (an

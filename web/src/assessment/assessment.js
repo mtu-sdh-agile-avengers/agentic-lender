@@ -1,4 +1,4 @@
-// Rules and formatting for the AI committee flow (claim -> run assessment -> audit).
+// Rules and formatting for the lending flow (claim -> run assessment -> audit -> decision -> audit pack).
 // Plain functions with no React or network code, so they can be tested with `node --test`.
 
 export const OPEN_STATUSES = ['Applied', 'AI Deliberated'];
@@ -22,6 +22,74 @@ export function canRunAssessment(application, uid) {
 }
 
 export const isRunning = assessment => assessment?.status === 'queued' || assessment?.status === 'running';
+
+// The assigned underwriter decides once the AI committee has deliberated (AL-Core enforces the same).
+export function canDecide(application, uid) {
+  return Boolean(uid) && application?.bankOfficerId === uid && application?.status === 'AI Deliberated' && !application?.decision;
+}
+
+// Why the decision form is not shown, or '' when it can be (or the decision is already made).
+export function decisionBlocker(application, uid) {
+  if (application?.decision) return '';
+  if (!isOpen(application)) return 'This application is closed, so no decision can be made.';
+  if (!application?.bankOfficerId) return 'No underwriter is assigned yet. The broker assigns one first.';
+  if (application.bankOfficerId !== uid) return 'Only the underwriter assigned to this application can make the decision.';
+  if (application.status !== 'AI Deliberated') return 'The AI committee has to assess the application first.';
+  return '';
+}
+
+// A starting point for the underwriter's form: the AI's verdict, or the risk tier when the models
+// gave no verdict ("Unavailable" / "Error"). `basis` says which one was used.
+export function suggestedDecision(verdict, riskTier) {
+  if (verdict?.decision === 'Decline') return {outcome: 'Declined', conditions: [], basis: 'verdict'};
+  if (verdict?.decision === 'Approve' || verdict?.decision === 'Conditionally Approve') {
+    return {outcome: 'Approved', conditions: [...(verdict.conditions || [])], basis: 'verdict'};
+  }
+  if (riskTier) return {outcome: riskTier === 'High' ? 'Declined' : 'Approved', conditions: [], basis: 'risk'};
+  return {outcome: 'Approved', conditions: [], basis: 'none'};
+}
+
+// The underwriter's conditions, one per line in the form; AL-Core accepts up to 20.
+export const MAX_CONDITIONS = 20;
+export function conditionList(text) {
+  return String(text || '').split('\n').map(line => line.trim()).filter(Boolean).slice(0, MAX_CONDITIONS);
+}
+
+export function decisionErrorMessage(error) {
+  switch (error?.status) {
+    case 0: return error.message;
+    case 401: return 'Your session could not be verified. Please sign in again.';
+    case 403: return 'Only the underwriter assigned to this application can make the decision.';
+    case 404: return 'This application was not found, or you no longer have access to it.';
+    case 409: return 'This application is no longer waiting for a decision. Reload it to see its current status.';
+    case 422: return 'Check the reason (up to 1000 characters) and the conditions (up to 20), then try again.';
+    case 429: return 'Too many requests. Please wait a moment and try again.';
+    default: return 'The decision could not be recorded. Please try again.';
+  }
+}
+
+// The audit pack (PDF or CSV) is for the assigned underwriter, once the application is decided.
+// Why it cannot be downloaded, or '' when it can.
+export function auditPackBlocker(application, uid) {
+  if (!application?.decision) return 'Available once the underwriter has approved or declined the application.';
+  if (!uid || application.bankOfficerId !== uid) return 'Only the underwriter assigned to this application can download it.';
+  return '';
+}
+
+// The name AL-Core gives the file (its Content-Disposition header is not readable from another origin).
+export const auditPackFileName = (applicationId, format) => `audit-pack-${applicationId}.${format}`;
+
+export function auditPackErrorMessage(error) {
+  switch (error?.status) {
+    case 0: return error.message;
+    case 401: return 'Your session could not be verified. Please sign in again.';
+    case 403: return 'Only the underwriter assigned to this application can download the audit pack.';
+    case 404: return 'This application was not found, or you no longer have access to it.';
+    case 409: return 'The audit pack is available once the decision has been made.';
+    case 429: return 'Too many requests. Please wait a moment and try again.';
+    default: return 'The audit pack could not be downloaded. Please try again.';
+  }
+}
 
 // Pill colour for an AI decision ("low" is green, "medium" amber, "high" red).
 export function decisionTone(decision) {

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   canClaim, canRelease, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits,
+  canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage,
+  auditPackBlocker, auditPackFileName, auditPackErrorMessage,
 } from './assessment.js';
 
 const BROKER = 'broker-uid';
@@ -95,4 +97,54 @@ test('risk factors and broken limits are listed once', () => {
     risk: {hard_breaches: ['LTI above 4x']},
   }), ['LTI above 4x', 'LTV above 90%']);
   assert.deepEqual(breachedLimits({}), []);
+});
+
+const ready = {status: 'AI Deliberated', brokerId: BROKER, bankOfficerId: OFFICER, decision: null};
+const approved = {...ready, status: 'Underwriter Approved', decision: {outcome: 'Approved', reason: 'Sound', conditions: []}};
+
+test('only the assigned underwriter decides, and only after the AI committee', () => {
+  assert.equal(canDecide(ready, OFFICER), true);
+  assert.equal(canDecide(ready, BROKER), false);
+  assert.equal(canDecide(ready, undefined), false);
+  assert.equal(canDecide({...ready, status: 'Applied'}, OFFICER), false);
+  assert.equal(canDecide(approved, OFFICER), false);
+  assert.equal(decisionBlocker(ready, OFFICER), '');
+  assert.match(decisionBlocker(ready, BROKER), /underwriter assigned/);
+  assert.match(decisionBlocker({...ready, status: 'Applied'}, OFFICER), /AI committee/);
+  assert.match(decisionBlocker({...ready, bankOfficerId: null}, BROKER), /No underwriter/);
+  assert.match(decisionBlocker({...ready, status: 'Closed'}, OFFICER), /closed/);
+  assert.equal(decisionBlocker(approved, BROKER), '');
+});
+
+test('the form starts from the AI verdict, or the risk tier when the models gave none', () => {
+  assert.deepEqual(suggestedDecision({decision: 'Conditionally Approve', conditions: ['Payslips']}, 'Medium'),
+    {outcome: 'Approved', conditions: ['Payslips'], basis: 'verdict'});
+  assert.deepEqual(suggestedDecision({decision: 'Decline', conditions: ['x']}, 'Low'), {outcome: 'Declined', conditions: [], basis: 'verdict'});
+  assert.equal(suggestedDecision({decision: 'Unavailable'}, 'High').outcome, 'Declined');
+  assert.equal(suggestedDecision({decision: 'Error'}, 'Low').outcome, 'Approved');
+  assert.equal(suggestedDecision({decision: 'Unavailable'}, 'High').basis, 'risk');
+  assert.deepEqual(suggestedDecision(null, null), {outcome: 'Approved', conditions: [], basis: 'none'});
+});
+
+test('conditions are one per line, trimmed, without blanks, at most 20', () => {
+  assert.deepEqual(conditionList(' Payslips \n\n  Bank statements\n'), ['Payslips', 'Bank statements']);
+  assert.deepEqual(conditionList(''), []);
+  assert.equal(conditionList(Array.from({length: 25}, (_, i) => `Item ${i}`).join('\n')).length, MAX_CONDITIONS);
+});
+
+test('only the assigned underwriter downloads the audit pack, once decided', () => {
+  assert.equal(auditPackBlocker(approved, OFFICER), '');
+  assert.match(auditPackBlocker(ready, OFFICER), /approved or declined/);
+  assert.match(auditPackBlocker(approved, BROKER), /underwriter assigned/);
+  assert.match(auditPackBlocker(approved, undefined), /underwriter assigned/);
+  assert.equal(auditPackFileName('app-1', 'pdf'), 'audit-pack-app-1.pdf');
+  assert.equal(auditPackFileName('app-1', 'csv'), 'audit-pack-app-1.csv');
+});
+
+test('decision and audit pack errors explain what to do', () => {
+  assert.match(decisionErrorMessage({status: 409}), /no longer waiting/);
+  assert.match(decisionErrorMessage({status: 403}), /assigned/);
+  assert.equal(decisionErrorMessage({status: 0, message: 'AL-Core is unreachable.'}), 'AL-Core is unreachable.');
+  assert.match(auditPackErrorMessage({status: 409}), /decision/);
+  assert.match(auditPackErrorMessage({status: 500}), /could not be downloaded/);
 });

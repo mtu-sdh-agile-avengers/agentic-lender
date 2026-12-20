@@ -6,22 +6,26 @@ import {
   Building2, ShieldCheck, BrainCircuit, TrendingUp, Download, Link2,
   Play, UserRoundCheck, Gauge, LineChart, Menu, X, Clock3, ArrowRight, ArrowLeft,
   CircleCheckBig, CircleX, ClipboardCheck, Sparkles, Landmark, WalletCards,
-  Save, RotateCcw, Blocks, MessageSquare, Send
+  Save, RotateCcw, Blocks, MessageSquare, Send, Gavel
 } from 'lucide-react';
 import './styles.css';
 import './aero.css';
 import {authConfigurationError} from './firebase.js';
 import {LedgerView, BlockchainExplorer} from './ledger/LedgerView.jsx';
+import {OnChainPanel, useOnChainCheck} from './ledger/OnChain.jsx';
 import {signIn, observeSession, logoutUser, resetPassword} from './authAPI.js';
 import {authErrorMessage} from './authErrors.js';
 import {getMyProfile, profileErrorMessage, roleLabel, listLoanApplications, getLoanApplication, loanErrorMessage, LOAN_STATUSES, RISK_TIERS, LTV_GROUPS,
   claimLoanApplication, releaseLoanApplication, requestAssessment, getLatestAssessment, actionErrorMessage,
+  makeDecision, downloadAuditPack,
   listConversations, openStaffConversation, listMessages, sendMessage, MAX_MESSAGE_LENGTH} from './api.js';
 import {STAFF, canMessageColleague, colleagueLabel, otherPerson, visibleConversations, unreadCount} from './messages/messages.js';
 import {VineLoader, useAuditAnimation, rememberStartedRun} from './assessment/VineLoader.jsx';
 import {useReducedMotion} from './reducedMotion.js';
 import {canClaim, canRelease, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
-  affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits} from './assessment/assessment.js';
+  affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits,
+  canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage,
+  auditPackBlocker, auditPackFileName, auditPackErrorMessage} from './assessment/assessment.js';
 
 
 
@@ -60,7 +64,6 @@ function App(){
   },[preferences.density,preferences.reduceMotion]);
   const [page,setPage] = useState('dashboard');
   const [mobileOpen,setMobileOpen] = useState(false);
-  const [decision,setDecision] = useState('Approve');
   const [scenario,setScenario] = useState({economic:'Recession', rate:2, price:-20});
   // Kept here so "Back to pipeline" returns to the same tab, filters and page.
   const [pipelineQuery,setPipelineQuery] = useState(DEFAULT_PIPELINE_QUERY);
@@ -143,14 +146,15 @@ function App(){
         {page==='pipeline' && <Pipeline role={profile.data?.role} query={pipelineQuery} setQuery={setPipelineQuery}
           onOpenApplication={id=>{setLoanId(id);setPage('loan');}}/>}
         {page==='loan' && <LoanFile applicationId={loanId} currentUid={session.user.uid} role={profile.data?.role}
-          onBack={()=>setPage('pipeline')} onOpenAudit={()=>setPage('audit')}
+          onBack={()=>setPage('pipeline')} onOpenAudit={()=>setPage('audit')} onOpenSettlement={()=>setPage('decision')}
           onOpenConversation={id=>{setConversationId(id);setPage('messages');}}/>}
         {page==='audit' && <AuditPage applicationId={loanId} currentUid={session.user.uid}
           onOpenFile={()=>setPage('loan')} onOpenPipeline={()=>setPage('pipeline')}/>}
         {page==='messages' && <MessagesPage selectedId={conversationId} onSelect={setConversationId} onUnreadChange={setUnreadMessages}
           onOpenApplication={id=>{setLoanId(id);setPage('loan');}}/>}
         {page==='stress' && <Stress scenario={scenario} setScenario={setScenario}/>} 
-        {page==='decision' && <Decision decision={decision} setDecision={setDecision}/>} 
+        {page==='decision' && <SettlementPage applicationId={loanId} currentUid={session.user.uid}
+          onOpenFile={()=>setPage('loan')} onOpenAudit={()=>setPage('audit')} onOpenPipeline={()=>setPage('pipeline')}/>}
         {page==='ledger' && <BlockchainExplorer Hero={Hero}/>}
         {page==='brokers' && <Brokers/>}
         {page==='analytics' && <Analytics/>}
@@ -341,7 +345,7 @@ function Pipeline({role,query,setQuery,onOpenApplication}){
 }
 
 // One loan application from AL-Core (GET /api/v1/loan-applications/{id}).
-function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenConversation}){
+function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenSettlement,onOpenConversation}){
   const [reloadKey,setReloadKey]=useState(0);
   const [result,setResult]=useState({loading:Boolean(applicationId),error:'',data:null});
   const [action,setAction]=useState({pending:'',error:''});
@@ -440,11 +444,13 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenConver
         ]}/>
         {a.decision&&<div className="callout"><strong>Reason</strong><p>{a.decision.reason}</p>
           {a.decision.conditions.length>0&&<ul>{a.decision.conditions.map(condition=><li key={condition}>{condition}</li>)}</ul>}</div>}
-        {(canClaim(a,role)||canRelease(a,currentUid)||canMessageColleague(a,currentUid))&&<div className="settings-action-buttons card-actions">
+        {(canClaim(a,role)||canRelease(a,currentUid)||canMessageColleague(a,currentUid)||a.bankOfficerId===currentUid)&&<div className="settings-action-buttons card-actions">
           {canClaim(a,role)&&<button className="primary" disabled={!!action.pending} onClick={()=>runAction('claim',claimLoanApplication)}>
             <UserRoundCheck size={16}/>{action.pending==='claim'?'Claiming...':'Claim application'}</button>}
           {canRelease(a,currentUid)&&<button className="secondary" disabled={!!action.pending} onClick={()=>runAction('release',releaseLoanApplication)}>
             <RotateCcw size={16}/>{action.pending==='release'?'Returning...':'Return to unclaimed'}</button>}
+          {a.bankOfficerId===currentUid&&<button className={canDecide(a,currentUid)?'primary':'secondary'} onClick={onOpenSettlement}>
+            <Gavel size={16}/>{canDecide(a,currentUid)?'Make the decision':'Decision & settlement'}</button>}
           {canMessageColleague(a,currentUid)&&<button className="secondary" disabled={!!action.pending} onClick={messageColleague}>
             <MessageSquare size={16}/>{action.pending==='message'?'Opening...':`Message the ${colleagueLabel(a,currentUid)}`}</button>}
         </div>}
@@ -856,20 +862,176 @@ function Stress({scenario,setScenario}){
   </>
 }
 
-function Decision({decision,setDecision}){
+// Final Decision & Settlement for the application chosen in the Pipeline. The assigned underwriter
+// approves or declines it once the AI committee has deliberated (POST .../decision), sends the
+// decision to the blockchain (POST .../settlement) and downloads the audit pack (PDF or CSV).
+function SettlementPage({applicationId,currentUid,onOpenFile,onOpenAudit,onOpenPipeline}){
+  const [reloadKey,setReloadKey]=useState(0);
+  const [app,setApp]=useState({loading:Boolean(applicationId),error:'',data:null});
+  useEffect(()=>{
+    if(!applicationId) return;
+    let cancelled=false;
+    setApp({loading:true,error:'',data:null});
+    getLoanApplication(applicationId)
+      .then(data=>{if(!cancelled) setApp({loading:false,error:'',data});})
+      .catch(error=>{if(!cancelled) setApp({loading:false,error:loanErrorMessage(error,'The application could not be loaded. Please try again.'),data:null});});
+    return ()=>{cancelled=true;};
+  },[applicationId,reloadKey]);
+  function refreshApplication(){
+    return getLoanApplication(applicationId).then(data=>setApp(current=>({...current,data}))).catch(()=>{});
+  }
+  const assessment=useLatestAssessment(applicationId,refreshApplication,app.data?.assessmentId);
+
+  const hero=<Hero eyebrow="Final review" title="Final Decision & Settlement" subtitle="Record the underwriting decision, send it to the blockchain, and download the audit pack." compact/>;
+  if(!applicationId) return <>{hero}<Card><div className="empty" role="status">
+    <p>Choose an application in the Loan Pipeline to review and decide it.</p>
+    <div className="settings-action-buttons"><button className="secondary" onClick={onOpenPipeline}><ArrowLeft size={16}/>Go to the pipeline</button></div>
+  </div></Card></>;
+  if(app.loading||app.error) return <>{hero}<Card><div className="empty" role={app.error?'alert':'status'}>
+    <p>{app.error||'Loading the application...'}</p>
+    {app.error&&<div className="settings-action-buttons"><button className="secondary" onClick={()=>setReloadKey(key=>key+1)}><RotateCcw size={16}/>Try again</button></div>}
+  </div></Card></>;
+
+  const a=app.data;
+  const p=a.propertySpec;
+  const run=assessment.data;
+  const verdict=run?.status==='done'?run.decision:null;
+  const VerdictIcon={Approve:CircleCheckBig,Decline:CircleX,'Conditionally Approve':ClipboardCheck}[verdict?.decision]||AlertTriangle;
   return <>
-    <Hero eyebrow="Final review" title="Final Decision & On-Chain Settlement" subtitle="Review the application, make the final underwriting decision, and initiate settlement." compact/>
+    {hero}
+    <div className="loan-header card">
+      <div><strong title={a.loanApplicationId}>{a.loanApplicationId.slice(0,8)}</strong>
+        <span>{[a.borrowerFullName,p.county,euro(a.loanAmount)].filter(Boolean).join(' · ')}</span></div>
+      <span className="pill neutral">{a.status}</span>
+      <div className="loan-header-actions"><button className="secondary" onClick={onOpenFile}><ArrowLeft size={16}/>Back to loan file</button></div>
+    </div>
     <section className="two-col-grid">
-      <Card title="Application Summary" icon={ClipboardCheck}><KeyValueGrid data={[['Loan number','#AL-1042'],['Borrower','BrightPath Capital'],['Property','1234 Market St'],['Loan amount','$2,500,000'],['Loan type','Commercial Real Estate'],['LTV','65%'],['DSCR','1.28x'],['Purpose','Acquisition']]}/></Card>
-      <Card title="AI Recommendation" icon={Sparkles}><div className="recommendation"><CircleCheckBig/><div><span className="eyebrow">Recommendation</span><h3>Approve</h3><p>Strong profile, stable cash flow, and favorable collateral.</p></div></div><Donut value={85} label="AI confidence" segments={[85,15]}/></Card>
-      <Card title="Underwriter Decision" icon={UserRoundCheck}><div className="decision-grid">{['Approve','Conditionally Approve','Decline'].map(x=><button className={decision===x?'decision active':'decision'} onClick={()=>setDecision(x)} key={x}>{x==='Approve'?<CircleCheckBig/>:x==='Decline'?<CircleX/>:<FileText/>}<span>{x}</span></button>)}</div></Card>
-      <Card title="Underwriter Notes" icon={FileText}><textarea rows="6" defaultValue="Strong borrower profile with consistent cash flows. Recommend approval and proceed with on-chain settlement."/></Card>
+      <Card title="Application Summary" icon={ClipboardCheck}><KeyValueGrid data={[
+        ['Borrower',a.borrowerFullName||'Unknown borrower'],
+        ['Property',`${p.propertyType}, ${p.county}`],
+        ['Loan amount',euro(a.loanAmount)],
+        ['Deposit',euro(a.deposit)],
+        ['LTV',formatPercent(a.ltv)],
+        ['Term',`${a.termYears} years`],
+        ['Annual gross income',euro(a.annualGrossIncome)],
+        ['Risk tier',a.riskTier||'Not assessed'],
+      ]}/></Card>
+      <Card title="AI Recommendation" icon={Sparkles}>
+        {verdict?<>
+          <div className="recommendation"><VerdictIcon/><div><span className="eyebrow">Recommendation</span><h3>{verdict.decision}</h3>{verdict.reason&&<p>{verdict.reason}</p>}</div></div>
+          {run.risk?.approval_chance_percent!=null&&<p className="sample-muted">Approval chance {run.risk.approval_chance_percent}%{run.risk.tier?` · ${run.risk.tier} risk`:''}</p>}
+        </>:<p className="sample-muted" role="status">{assessment.loading?'Loading the AI assessment...'
+          :isRunning(run)?'The AI committee is deliberating. This updates automatically.':'Not assessed by the AI committee yet.'}</p>}
+        {run&&<div className="settings-action-buttons card-actions"><button className="secondary" onClick={onOpenAudit}><BrainCircuit size={16}/>Open AI audit</button></div>}
+      </Card>
     </section>
-    <section className="two-col-grid">
-      <Card title="Blockchain Record / Settlement Status" icon={Link2}><div className="stepper">{['Initiated','Validated','On Chain','Completed'].map((x,i)=><div className={i<3?'step done':'step'} key={x}><span>{i<3?'✓':i+1}</span><small>{x}</small></div>)}</div><KeyValueGrid data={[['Transaction hash','0x8f3a...d6e4'],['Network','Ethereum Mainnet'],['Block','19,482,331'],['Status','Processing']]}/></Card>
-      <Card title="Export / Actions" icon={Download}><div className="action-stack"><button className="secondary"><Download/>Export PDF</button><button className="primary"><Link2/>Send to Blockchain Settlement</button><button className="secondary"><FileText/>Generate Closing Package</button><button className="secondary"><Users/>Notify Stakeholders</button></div></Card>
-    </section>
-  </>
+    {assessment.loading?<Card title="Underwriter Decision" icon={UserRoundCheck}><p className="sample-muted" role="status">Loading...</p></Card>
+      :<DecisionCard key={run?.assessmentId||'not-assessed'} application={a} uid={currentUid} verdict={verdict}
+        onDecided={updated=>setApp(current=>({...current,data:updated}))}/>}
+    <ChainSettlement application={a} currentUid={currentUid} onSettled={refreshApplication}/>
+    <AuditPackCard application={a} uid={currentUid}/>
+  </>;
+}
+
+// The underwriter's decision: the form for the assigned underwriter, otherwise the recorded decision
+// or why there is none yet.
+function DecisionCard({application,uid,verdict,onDecided}){
+  const suggestion=suggestedDecision(verdict,application.riskTier);
+  const [outcome,setOutcome]=useState(suggestion.outcome);
+  const [reason,setReason]=useState('');
+  const [conditions,setConditions]=useState(suggestion.conditions.join('\n'));
+  const [submitting,setSubmitting]=useState(false);
+  const [error,setError]=useState('');
+  const decided=application.decision;
+  const blocker=decisionBlocker(application,uid);
+
+  async function submit(event){
+    event.preventDefault();
+    if(!reason.trim()){setError('Give a reason for the decision.');return;}
+    setSubmitting(true);setError('');
+    try {
+      const list=outcome==='Approved'?conditionList(conditions):[];
+      onDecided(await makeDecision(application.loanApplicationId,{outcome,reason:reason.trim(),conditions:list}));
+    } catch(failure){
+      setError(decisionErrorMessage(failure));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return <Card title="Underwriter Decision" icon={UserRoundCheck}>
+    {decided?<>
+      <div className="assessment-status"><span className={`pill ${decided.outcome==='Approved'?'low':'high'}`}>{decided.outcome}</span>
+        <span className="sample-muted">{formatDateTime(decided.decidedAt)}{decided.decidedBy===uid?' · by you':''}</span></div>
+      <div className="callout"><strong>Reason</strong><p>{decided.reason}</p>
+        {decided.conditions.length>0&&<><strong>Conditions</strong><ul>{decided.conditions.map((item,index)=><li key={index}>{item}</li>)}</ul></>}</div>
+    </>:blocker?<p className="sample-muted">{blocker}</p>
+    :<form className="decision-form" onSubmit={submit}>
+      <div className="decision-grid" role="radiogroup" aria-label="Decision">
+        {[['Approved',CircleCheckBig,'Approve'],['Declined',CircleX,'Decline']].map(([value,Icon,label])=><button type="button" key={value} role="radio" aria-checked={outcome===value}
+          className={outcome===value?'decision active':'decision'} onClick={()=>setOutcome(value)}><Icon/><span>{label}</span></button>)}
+      </div>
+      {suggestion.basis!=='none'&&<p className="sample-muted">{suggestion.basis==='verdict'
+        ?`Pre-filled from the AI recommendation (${verdict.decision}).`
+        :`Pre-filled from the ${application.riskTier} risk tier, because the AI models gave no verdict.`} You make the final call.</p>}
+      <label>Reason<textarea rows={3} maxLength={1000} required value={reason} onChange={event=>setReason(event.target.value)}
+        placeholder="Why are you approving or declining this application?"/></label>
+      {outcome==='Approved'&&<label>Conditions (optional, one per line, up to {MAX_CONDITIONS})<textarea rows={3} value={conditions}
+        onChange={event=>setConditions(event.target.value)} placeholder="e.g. Six months of bank statements"/></label>}
+      {error&&<p className="auth-error" role="alert">{error}</p>}
+      <div className="settings-action-buttons"><button type="submit" className="primary" disabled={submitting}>
+        {outcome==='Approved'?<CircleCheckBig size={16}/>:<CircleX size={16}/>}{submitting?'Recording...':outcome==='Approved'?'Approve application':'Decline application'}</button></div>
+    </form>}
+  </Card>;
+}
+
+// The on-chain part of the settlement: the same panel as in the Loan File's blockchain record.
+function ChainSettlement({application,currentUid,onSettled}){
+  const onChain=useOnChainCheck(application);
+  return <section className="card lg-card">
+    <OnChainPanel application={application} currentUid={currentUid} onSettled={onSettled} onChain={onChain}/>
+  </section>;
+}
+
+// The audit pack for records and auditors (GET .../audit-pack): the assigned underwriter downloads
+// it once the application is decided. It includes the on-chain record once the decision is sent.
+function AuditPackCard({application,uid}){
+  const [busy,setBusy]=useState('');
+  const [error,setError]=useState('');
+  const blocker=auditPackBlocker(application,uid);
+  async function download(format){
+    setBusy(format);setError('');
+    try {
+      saveFile(await downloadAuditPack(application.loanApplicationId,format),auditPackFileName(application.loanApplicationId,format));
+    } catch(failure){
+      setError(auditPackErrorMessage(failure));
+    } finally {
+      setBusy('');
+    }
+  }
+  return <Card title="Audit pack" icon={Download}>
+    <p className="sample-muted">The application, its status history, the lending decision and the AI committee's votes, figures and reasoning, with a SHA-256 fingerprint of the record. PDF to read, CSV for spreadsheets.</p>
+    {blocker?<p className="sample-muted">{blocker}</p>:<>
+      {!application.chain&&<p className="sample-muted">Tip: send the decision to the blockchain first, so the pack includes the on-chain record.</p>}
+      <div className="settings-action-buttons card-actions">
+        <button className="primary" disabled={!!busy} onClick={()=>download('pdf')}><Download size={16}/>{busy==='pdf'?'Preparing...':'Download PDF'}</button>
+        <button className="secondary" disabled={!!busy} onClick={()=>download('csv')}><Download size={16}/>{busy==='csv'?'Preparing...':'Download CSV'}</button>
+      </div>
+    </>}
+    {error&&<p className="auth-error" role="alert">{error}</p>}
+  </Card>;
+}
+
+// Saves a downloaded file the way a normal download link does.
+function saveFile(blob,fileName){
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
 function Hero({eyebrow,title,subtitle,compact=false,className=''}){return <section className={`hero ${compact?'compact':''} ${className}`}><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{subtitle}</p></div><div className="botanical-mark" aria-hidden="true"><Leaf/><Leaf/><Leaf/></div></section>}

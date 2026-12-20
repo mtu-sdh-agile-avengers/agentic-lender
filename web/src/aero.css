@@ -361,3 +361,11 @@ html[data-reduce-motion="true"], html[data-reduce-motion="true"] *, html[data-re
 .reply-form textarea { width: 100%; resize: vertical; }
 .reply-form button { justify-self: end; }
 @media (max-width: 900px) { .messages-layout { grid-template-columns: 1fr; } }
+
+/* Underwriter decision form (Settlement page) */
+.decision-form { display: grid; gap: 12px; }
+.decision-form .decision-grid { grid-template-columns: repeat(2, minmax(0, 220px)); }
+.decision-form .decision { min-height: 88px; cursor: pointer; font: inherit; color: var(--ink); }
+.decision-form .decision.active { color: var(--forest); }
+.decision-form label { display: grid; gap: 6px; font-weight: 600; }
+.decision-form textarea { width: 100%; resize: vertical; font-weight: 400; }
