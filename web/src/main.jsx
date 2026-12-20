@@ -16,6 +16,8 @@ import {signIn, observeSession, logoutUser, resetPassword} from './authAPI.js';
 import {authErrorMessage} from './authErrors.js';
 import {getMyProfile, profileErrorMessage, roleLabel, listLoanApplications, getLoanApplication, loanErrorMessage, LOAN_STATUSES, RISK_TIERS, LTV_GROUPS,
   claimLoanApplication, releaseLoanApplication, requestAssessment, getLatestAssessment, actionErrorMessage} from './api.js';
+import {VineLoader, useAuditAnimation, rememberStartedRun} from './assessment/VineLoader.jsx';
+import {useReducedMotion} from './reducedMotion.js';
 import {canClaim, canRelease, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits} from './assessment/assessment.js';
 
@@ -345,7 +347,7 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
   function refreshApplication(){
     return getLoanApplication(applicationId).then(data=>setResult(current=>({...current,data}))).catch(()=>{});
   }
-  const assessment=useLatestAssessment(applicationId,refreshApplication);
+  const assessment=useLatestAssessment(applicationId,refreshApplication,result.data?.assessmentId);
 
   // Claim / return: AL-Core answers with the updated application.
   async function runAction(kind,request){
@@ -435,19 +437,26 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
 // running, the page asks again every few seconds: AL-Core checks the AI engine on each request.
 // onFinished runs once a run this page watched completes (the application's status has changed).
 const ASSESSMENT_POLL_MS=3000;
-function useLatestAssessment(applicationId,onFinished){
+// expectedRunId: the run the application itself names (its assessmentId), when known.
+function useLatestAssessment(applicationId,onFinished,expectedRunId){
   const [state,setState]=useState({loading:Boolean(applicationId),error:'',data:null});
   const [starting,setStarting]=useState(false);
   const [startError,setStartError]=useState('');
+  // a run being started here, from the click until its outcome is loaded: {from: the run shown before it}
+  const [launch,setLaunch]=useState(null);
+  const requestOpen=useRef(false);
   const [pollKey,setPollKey]=useState(0);
   const lastStatus=useRef(null);
   const onFinishedRef=useRef(onFinished);
   onFinishedRef.current=onFinished;
+  const expectedRef=useRef(expectedRunId);
+  expectedRef.current=expectedRunId;
 
   useEffect(()=>{
     if(!applicationId) return;
     let cancelled=false;
     let timer;
+    let missing=0;
     async function check(){
       try {
         const data=await getLatestAssessment(applicationId);
@@ -455,34 +464,49 @@ function useLatestAssessment(applicationId,onFinished){
         const wasRunning=isRunning({status:lastStatus.current});
         lastStatus.current=data.status;
         setState({loading:false,error:'',data});
+        if(!requestOpen.current) setLaunch(null);
         if(isRunning(data)) timer=setTimeout(check,ASSESSMENT_POLL_MS);
         else if(wasRunning) onFinishedRef.current?.(data);
       } catch(error){
         if(cancelled) return;
-        // The application itself loaded, so 404 here means it has never been assessed.
-        if(error?.status===404) setState({loading:false,error:'',data:null});
+        if(error?.status===404){
+          // AL-Core links a new run to the application a moment before it saves the run, so an
+          // application can name a run that is not readable yet: ask again shortly.
+          if(expectedRef.current&&missing<5){missing++;timer=setTimeout(check,800);return;}
+          setState({loading:false,error:'',data:null}); // otherwise: never assessed
+        }
         else setState(current=>({...current,loading:false,error:loanErrorMessage(error,'The AI assessment could not be loaded. Please try again.')}));
+        if(!requestOpen.current) setLaunch(null);
       }
     }
     check();
     return ()=>{cancelled=true;clearTimeout(timer);};
   },[applicationId,pollKey]);
 
+  // the application names a run other than the one shown (it was started a moment ago): load it
+  useEffect(()=>{
+    if(expectedRunId&&!state.loading&&state.data?.assessmentId!==expectedRunId) setPollKey(key=>key+1);
+  },[expectedRunId]); // only when the application's run changes, not on every state change
+
   async function start(){
     if(starting) return;
-    setStarting(true);setStartError('');
+    requestOpen.current=true;
+    setStarting(true);setStartError('');setLaunch({from:state.data?.assessmentId??null});
     try {
       const data=await requestAssessment(applicationId);
+      rememberStartedRun(data.assessmentId); // the audit page plays its animation even if the run ends before it opens
       lastStatus.current=data.status;
       setState({loading:false,error:'',data});
+      setLaunch(null);
     } catch(error){
-      setStartError(actionErrorMessage(error)); // a run the AI engine refused is saved as failed
+      setStartError(actionErrorMessage(error)); // a run the AI engine refused is saved as failed: the reload below loads it
     } finally {
+      requestOpen.current=false;
       setStarting(false);
       setPollKey(key=>key+1);
     }
   }
-  return {...state,starting,startError,start,reload:()=>setPollKey(key=>key+1)};
+  return {...state,starting,startError,launch,start,reload:()=>setPollKey(key=>key+1)};
 }
 
 function AssessmentRunButton({application,uid,assessment}){
@@ -538,7 +562,17 @@ function AuditPage({applicationId,currentUid,onOpenFile,onOpenPipeline}){
   function refreshApplication(){
     getLoanApplication(applicationId).then(data=>setApp(current=>({...current,data}))).catch(()=>{});
   }
-  const assessment=useLatestAssessment(applicationId,refreshApplication);
+  const assessment=useLatestAssessment(applicationId,refreshApplication,app.data?.assessmentId);
+  // vines grow while the committee works, then bloom (or wilt) before the results show
+  const reducedMotion=useReducedMotion();
+  const animation=useAuditAnimation(assessment.loading?undefined:(assessment.data?.status??null),reducedMotion,assessment.data?.assessmentId,assessment.launch);
+  const bloomed=useRef(false);
+  useEffect(()=>{
+    if(animation.phase==='blooming') bloomed.current=true;
+    else if(animation.phase==='growing') bloomed.current=false;
+    // refresh the header's status once the outcome is known (also for a run that ended before the page opened)
+    if(animation.phase==='blooming'||animation.phase==='wilting') refreshApplication();
+  },[animation.phase]);
 
   const hero=<Hero eyebrow="AI audit" title="AL-AI Audit & Deliberation Console" subtitle="Multi-agent analysis, reasoning, and final recommendation for transparent decisions." compact/>;
   if(!applicationId) return <>{hero}<Card><div className="empty" role="status">
@@ -564,13 +598,21 @@ function AuditPage({applicationId,currentUid,onOpenFile,onOpenPipeline}){
     {assessment.error&&<p className="auth-error" role="alert">{assessment.error} <button className="text-link" onClick={assessment.reload}>Try again</button></p>}
   </>;
 
+  if(['growing','blooming','wilting'].includes(animation.phase)) return <>{hero}{header}
+    <Card title="AI committee" icon={BrainCircuit}>
+      <VineLoader phase={animation.phase} status={assessment.launch?'queued':run?.status} since={animation.since} reduced={reducedMotion}/>
+      {assessment.error&&<p className="auth-error" role="alert">{assessment.error} <button className="text-link" onClick={assessment.reload}>Try again</button></p>}
+    </Card>
+  </>;
+
   if(!run||run.status!=='done'||!run.decision) return <>{hero}{header}
     <Card title="AI committee" icon={BrainCircuit}>
-      <p role="status">{!run
+      {run?.status==='failed'&&<VineLoader phase="failed" status="failed" reduced={reducedMotion} compact/>}
+      <p role={run?.status==='failed'?undefined:'status'}>{!run
         ?(canRunAssessment(a,currentUid)?'This application has not been assessed yet. Run the AI committee to see its recommendation and reasoning.'
           :'This application has not been assessed yet. The assigned broker or underwriter can run the AI committee.')
         :isRunning(run)?'The AI committee is deliberating. This page updates automatically every few seconds.'
-        :run.status==='failed'?`The last run failed${run.error?`: ${run.error}`:'.'}`
+        :run.status==='failed'?`${run.error?`Reason: ${run.error}.`:'No reason was given.'} You can run it again.`
         :'The run finished without a recommendation.'}</p>
       {runControls}
     </Card>
@@ -581,8 +623,7 @@ function AuditPage({applicationId,currentUid,onOpenFile,onOpenPipeline}){
   const limits=breachedLimits(run);
   const factors=riskFactors(run.risk);
   const VerdictIcon={Approve:CircleCheckBig,Decline:CircleX,'Conditionally Approve':ClipboardCheck}[verdict.decision]||AlertTriangle;
-  return <>
-    {hero}{header}
+  const results=<>
     <section className="two-col-grid">
       <Card title="AI Recommendation" icon={Sparkles}>
         <div className="recommendation"><VerdictIcon/><div><span className="eyebrow">Recommendation</span><h3>{verdict.decision}</h3>{verdict.reason&&<p>{verdict.reason}</p>}</div></div>
@@ -619,6 +660,8 @@ function AuditPage({applicationId,currentUid,onOpenFile,onOpenPipeline}){
       <p className="sample-muted audit-footnote">Finished {formatDateTime(run.finishedAt)} · interest rate used {run.ratePercent}%</p>
     </Card>
   </>;
+  // after the bloom, the results fade in; when the page opens on a finished run they are just there
+  return <>{hero}{header}{bloomed.current?<div className="al-reveal">{results}</div>:results}</>;
 }
 
 function Stress({scenario,setScenario}){

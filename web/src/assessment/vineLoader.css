@@ -1,0 +1,101 @@
+/* The AI audit's loading animation: vines that grow, then bloom or wilt (phases in auditAnimation.js). */
+.al-vines {
+  --vine: #3f8a4f;
+  --leaf: #5fae6a;
+  --petal: #ed8750;
+  --core: #f4b942;
+  --dry: #a39a7c;
+  --dry-leaf: #b8ad8c;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 6px 0 2px;
+}
+.al-vines svg { width: 100%; max-height: 240px; overflow: visible; }
+.al-vines.is-compact svg { max-height: 110px; }
+
+/* vines are drawn up to --drawn (0-1) of their length */
+.al-vine, .al-tendril {
+  fill: none;
+  stroke: var(--vine);
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+}
+.al-vine {
+  stroke-dashoffset: calc(1 - var(--drawn, 0));
+  transition: stroke-dashoffset .35s linear, stroke .9s ease;
+}
+/* when the run finishes, the vines shoot to their full length */
+.is-blooming .al-vine { transition: stroke-dashoffset .6s ease-out, stroke .9s ease; }
+
+/* each vine ends in a tendril that curls once the vine has reached its tip */
+.al-tendril {
+  stroke-width: 2;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset .8s ease-out .3s, opacity 0s linear .3s, stroke .9s ease;
+}
+.al-tendril.on { stroke-dashoffset: 0; }
+.is-blooming .al-tendril { transition-delay: .55s, .55s, 0s; }
+/* round caps draw a dot even for a zero-length line: hide what has not started growing */
+.al-vine.unstarted, .al-tendril:not(.on) { opacity: 0; }
+
+/* leaves unfurl from their base just after the vine has grown past them */
+.al-leaf {
+  fill: var(--leaf);
+  transform-box: fill-box;
+  transform-origin: left center;
+  transform: scale(0);
+  opacity: 0;
+  transition: transform .55s cubic-bezier(.34, 1.56, .64, 1) .2s, opacity .3s ease .2s, fill .9s ease;
+}
+.al-leaf.on { transform: scale(1); opacity: 1; }
+/* in the final burst a leaf waits until its vine has reached it (--at: its place along the vine, 0-1) */
+.is-blooming .al-leaf { transition-delay: calc(var(--at, 0) * .6s), calc(var(--at, 0) * .6s), 0s; }
+
+/* a gentle breeze while growing and in bloom */
+.al-vines-sway { transform-box: view-box; transform-origin: 0 50%; }
+.is-growing .al-vines-sway, .is-blooming .al-vines-sway { animation: al-sway 5.5s ease-in-out infinite alternate; }
+@keyframes al-sway { from { transform: rotate(-0.8deg); } to { transform: rotate(0.8deg); } }
+
+/* flowers open (scale and fade) one after another when the audit finishes */
+.al-flower {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0) rotate(-40deg);
+  opacity: 0;
+  transition: transform .7s cubic-bezier(.34, 1.56, .64, 1), opacity .45s ease;
+  transition-delay: var(--delay, 0s);
+}
+.al-petal { fill: var(--petal); }
+.al-core { fill: var(--core); }
+.is-blooming .al-flower { transform: scale(1) rotate(0); opacity: 1; }
+
+/* wilting: the colour drains, leaves droop, nothing blooms */
+.is-wilting .al-vine, .is-failed .al-vine, .is-wilting .al-tendril, .is-failed .al-tendril { stroke: var(--dry); }
+.is-wilting .al-leaf, .is-failed .al-leaf { transition: transform 1s ease-in, opacity .3s ease, fill .9s ease; }
+.is-wilting .al-leaf.on, .is-failed .al-leaf.on { fill: var(--dry-leaf); transform: scale(.9) rotate(40deg); }
+.is-wilting svg, .is-failed svg { filter: saturate(.6); transition: filter .9s ease; }
+.is-failed .al-vines-sway { transform: rotate(1.2deg) translateY(4px); }
+
+/* the status line (contrast: AA on the card) */
+.al-vines-status { margin: 0; display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 10px; color: #214d36; }
+.al-vines-status.bad { color: #a8392f; }
+.al-vines-progress { color: #55645a; font-size: 13px; font-variant-numeric: tabular-nums; }
+
+/* results appear after the bloom */
+.al-reveal { display: contents; }
+.al-reveal > * { animation: al-reveal .5s ease-out both; }
+.al-reveal > *:nth-child(2) { animation-delay: .08s; }
+.al-reveal > *:nth-child(3) { animation-delay: .16s; }
+.al-reveal > *:nth-child(n+4) { animation-delay: .24s; }
+@keyframes al-reveal { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* reduced motion (system setting, or the app's own setting): no growth, sway, droop or scaling */
+.al-vines.is-still .al-vine, .al-vines.is-still .al-tendril { stroke-dashoffset: 0; transition: stroke .3s ease; }
+.al-vines.is-still .al-vines-sway { animation: none; transform: none; }
+.al-vines.is-still .al-leaf.on { transform: none; transition: fill .3s ease; }
+.al-vines.is-still .al-flower { transform: none; transition: opacity .3s ease; transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) {
+  .al-reveal > * { animation: none; }
+}
+[data-reduce-motion="true"] .al-reveal > * { animation: none; }

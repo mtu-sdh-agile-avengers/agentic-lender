@@ -18,12 +18,12 @@ import {SAMPLE_APPLICATION, SAMPLE_STEPS} from './sample.js';
 import {BlockchainStages} from './BlockchainStages.jsx';
 import {stagesFromLedger} from './stages.js';
 import {OnChainDetail, OnChainPanel, useOnChainCheck} from './OnChain.jsx';
+import {prefersReducedMotion} from '../reducedMotion.js';
 import './ledger.css';
 
 const STEP_MS = 900;
 const HEX = '0123456789abcdef';
 const SEAL_COLORS = ['#1f6b45', '#2a9cb8', '#8cc265', '#c98a1b', '#173b2a'];
-const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const euro = (value) => new Intl.NumberFormat('en-IE', {style: 'currency', currency: 'EUR', maximumFractionDigits: 0}).format(value);
 
 // ---------------------------------------------------------------------------
@@ -66,7 +66,7 @@ export function Seal({hash, size = 64, label, tone = 'ok', stamp = false, delay 
 function useScramble(value, duration = 600) {
   const [shown, setShown] = useState(value);
   useEffect(() => {
-    if (!value || reducedMotion()) { setShown(value); return undefined; }
+    if (!value || prefersReducedMotion()) { setShown(value); return undefined; }
     let frame;
     const start = performance.now();
     const tick = (now) => {
@@ -95,7 +95,7 @@ function BlockSeal({block, total, verdict, rewritten}) {
   return <div className={`lg-detail-block ${tone}`}>
     <div className="lg-detail-seal">
       <Seal hash={block.hash} size={58} label={block.index + 1} tone={tone} stamp key={block.hash}/>
-      <p><strong>Block {block.index + 1} of {total}</strong>Its seal is drawn from its own hash.</p>
+      <p><strong>Block {block.index + 1} of {total}</strong>Seal drawn from its hash.</p>
     </div>
     <dl className="lg-block-fields">
       <div><dt>Record</dt><dd><HashText value={block.documentHash}/></dd></div>
@@ -104,7 +104,7 @@ function BlockSeal({block, total, verdict, rewritten}) {
       <div className="own"><dt>This block</dt><dd><HashText value={block.hash}/></dd></div>
     </dl>
     {rewritten && <p className="lg-block-note warn">Rewritten and re-sealed.</p>}
-    {broken && <p className="lg-block-note bad">Still expects block {block.index}'s old seal.</p>}
+    {broken && <p className="lg-block-note bad">Expects block {block.index}'s old seal.</p>}
   </div>;
 }
 
@@ -119,7 +119,7 @@ function HexDiff({value, reference}) {
     <code aria-label={`SHA-256 ${value}`}>{[0, 16, 32, 48].map((start) => <span key={start}>
       {[...hex.slice(start, start + 16)].map((ch, i) => <i key={i} className={ch !== ref[start + i] ? 'changed' : ''}>{ch}</i>)}
     </span>)}</code>
-    {changed > 0 && <p><strong>{changed} of 64</strong> characters are different. A tiny edit changes the whole fingerprint.</p>}
+    {changed > 0 && <p><strong>{changed} of 64</strong> characters differ. Tiny edit, new fingerprint.</p>}
   </div>;
 }
 
@@ -140,7 +140,7 @@ function RecordToSeal({application, edits, documentHash, anchoredHash}) {
   return <div className="lg-bench">
     <section className="lg-record">
       <h3><Database size={16}/>The record, in Firestore</h3>
-      <p>Everything the decision was based on. It contains personal data, so it never goes on the chain.</p>
+      <p>Personal data behind the decision. It never goes on-chain.</p>
       <dl>{rows.map(([label, shown, personal, key]) => <div key={label} className={key && changedKey(key) ? 'edited' : ''}>
         <dt>{label}{personal && <span className="lg-personal">personal</span>}</dt><dd>{shown}</dd>
       </div>)}</dl>
@@ -150,16 +150,16 @@ function RecordToSeal({application, edits, documentHash, anchoredHash}) {
 
     <section className="lg-seals">
       <h3><Blocks size={16}/>What the chain keeps</h3>
-      <p>Only the record's fingerprint, sealed when the application was submitted (here, in your browser).</p>
+      <p>Only its fingerprint, sealed at submission (in your browser).</p>
       <div className="lg-seal-pair">
         <figure>
           <Seal hash={anchoredHash} size={96}/>
-          <figcaption>Sealed on the chain<code>{shortHash(anchoredHash)}</code></figcaption>
+          <figcaption>On the chain<code>{shortHash(anchoredHash)}</code></figcaption>
         </figure>
         <span className={`lg-equals ${matches ? 'ok' : 'bad'}`} aria-hidden="true">{matches ? '=' : '≠'}</span>
         <figure>
           <Seal hash={documentHash} size={96} tone={matches ? 'ok' : 'bad'} stamp key={documentHash}/>
-          <figcaption>The record right now<code>{shortHash(documentHash)}</code></figcaption>
+          <figcaption>Record now<code>{shortHash(documentHash)}</code></figcaption>
         </figure>
       </div>
       <HexDiff value={documentHash} reference={anchoredHash}/>
@@ -182,7 +182,7 @@ function TamperPanel({application, blocks, mode, setMode, edits, setEdits, rewri
       <button className="lg-undo" onClick={onReset} disabled={!dirty}><RotateCcw size={15}/>Undo changes</button>
     </div>
     {mode === 'record' ? <div className="lg-tamper-body">
-      <p>Change a copy of the record, as if someone edited the database directly. Nothing is saved.</p>
+      <p>Simulate a direct database edit. Nothing is saved.</p>
       <div className="lg-inputs">
         <label>Loan amount (€)<input type="number" step="1000" value={amount}
           onChange={(e) => setEdits({...edits, loanAmount: Number(e.target.value)})}/></label>
@@ -191,13 +191,13 @@ function TamperPanel({application, blocks, mode, setMode, edits, setEdits, rewri
         <button className="secondary" onClick={() => setEdits({...edits, loanAmount: amount + 1})}>Add €1 to the loan</button>
       </div>
     </div> : <div className="lg-tamper-body">
-      <p>Change when a step happened and re-seal that block, the way a forger would.</p>
+      <p>Back-date a step and re-seal it, like a forger.</p>
       <div className="lg-inputs">
         <label>Block<select value={rewrite.index} onChange={(e) => setRewrite({...rewrite, index: Number(e.target.value)})}>
           {blocks.slice(0, -1).map((block) => <option key={block.index} value={block.index}>Block {block.index + 1}: {block.state}</option>)}
         </select></label>
         <label>New date and time<input type="datetime-local" value={rewrite.time} onChange={(e) => setRewrite({...rewrite, time: e.target.value})}/></label>
-        <button className="secondary" onClick={() => setRewrite({...rewrite, time: '2026-01-01T08:00'})}>Back-date it to 1 January</button>
+        <button className="secondary" onClick={() => setRewrite({...rewrite, time: '2026-01-01T08:00'})}>Back-date to 1 Jan</button>
       </div>
     </div>}
   </div>;
@@ -224,7 +224,7 @@ export function LedgerView({application, history: historyProp, title = 'Blockcha
     let cancelled = false;
     buildLedger(application, history)
       .then((built) => { if (!cancelled) { setLedger(built); setError(''); } })
-      .catch(() => { if (!cancelled) setError('This browser cannot compute SHA-256 here. Open the site over HTTPS or on localhost.'); });
+      .catch(() => { if (!cancelled) setError('SHA-256 isn\'t available here. Use HTTPS or localhost.'); });
     return () => { cancelled = true; };
   }, [application, historyKey]);
 
@@ -253,7 +253,7 @@ export function LedgerView({application, history: historyProp, title = 'Blockcha
 
   function replay() {
     clearInterval(timer.current);
-    if (reducedMotion()) { setRevealed(history.length); return; }
+    if (prefersReducedMotion()) { setRevealed(history.length); return; }
     setRevealed(0);
     setReplaying(true);
     let shown = 0;
@@ -271,7 +271,7 @@ export function LedgerView({application, history: historyProp, title = 'Blockcha
   const renderDetail = useCallback((stage) => {
     const block = stage.blockIndex !== null && stage.blockIndex !== undefined ? view.blocks[stage.blockIndex] : null;
     const onChain = <OnChainDetail chain={chain} stageId={stage.id}/>;
-    if (!block) return <>{onChain}<p className="lg-detail-none">No block yet. It is sealed when this step happens.</p></>;
+    if (!block) return <>{onChain}<p className="lg-detail-none">No block until this step happens.</p></>;
     return <>
       <BlockSeal block={block} total={view.blocks.length} verdict={view.verdicts[stage.blockIndex]} rewritten={stage.blockIndex === rewrittenIndex}/>
       {onChain}
@@ -298,27 +298,27 @@ export function LedgerView({application, history: historyProp, title = 'Blockcha
     <header className="lg-head">
       <div>
         <h2>{title}</h2>
-        <p className="lg-sub">Every status change is sealed into a block that also carries the seal of the block before it, so nobody can quietly change the history.</p>
+        <p className="lg-sub">Each status change is sealed in a block linked to the one before. No silent edits.</p>
         <p className="lg-honest">{chain
-          ? 'The blocks below are sealed in your browser from the status history; the underwriter\'s decision is also anchored on the real blockchain (see "On the blockchain").'
-          : 'The blocks below are sealed in your browser from the status history; the SHA-256 hashes are real. The underwriter\'s decision is anchored on the real blockchain once it is sent there.'}</p>
+          ? 'Blocks below are sealed in your browser. The decision is also anchored on the real blockchain (see "On the blockchain").'
+          : 'Blocks below are sealed in your browser; SHA-256 hashes are real. The decision is anchored on the real blockchain once sent.'}</p>
       </div>
       {controls && <button className="primary" onClick={replay} disabled={replaying}><Play size={16}/>{replaying ? 'Replaying…' : 'Replay history'}</button>}
     </header>
 
-    {view.blocks.length === 0 && <p className="lg-empty">No blocks yet. The first one is sealed when the application is submitted.</p>}
+    {view.blocks.length === 0 && <p className="lg-empty">No blocks yet. The first is sealed on submission.</p>}
     <BlockchainStages stages={stages} height={sceneHeight} theme={theme} onRetry={dirty ? reset : onChainChanged ? onChain.verify : onRetry} renderDetail={renderDetail}/>
-    <p className="lg-hint">Click a block to see its seal and the hashes that tie it to the one before.</p>
+    <p className="lg-hint">Click a block for its seal and hashes.</p>
 
     {replaying ? <div className="lg-verdict busy" role="status" aria-live="polite">
       <Blocks size={20}/><p><strong>Sealing block {Math.min(revealed + 1, history.length)} of {history.length}…</strong></p>
     </div> : <div className={`lg-verdict ${allGood ? 'ok' : 'bad'}`} role="status" aria-live="polite">
       {allGood ? <ShieldCheck size={20}/> : <CircleX size={20}/>}
       <p>
-        {allGood && <><strong>Intact.</strong> {shownBlocks.length} block{shownBlocks.length === 1 ? '' : 's'}, every link holds and the record matches its seal.</>}
-        {!recordOk && <><strong>The record was changed after it was sealed.</strong> Its fingerprint no longer matches the one on the chain.</>}
-        {onChainChanged && <><strong>The record was changed after the decision was sealed on the blockchain.</strong> AuditRegistry still holds the original hash; see "On the blockchain" below.</>}
-        {!chainOk && <><strong>Block {rewrittenIndex + 1} was rewritten.</strong> Block {rewrittenIndex + 2} still carries its old seal, so the chain breaks there. Hiding that means re-sealing every later block on every copy of the chain.</>}
+        {allGood && <><strong>Intact:</strong> {shownBlocks.length} block{shownBlocks.length === 1 ? '' : 's'} linked, record matches its seal.</>}
+        {!recordOk && <><strong>Record changed after sealing.</strong> Fingerprints no longer match.</>}
+        {onChainChanged && <><strong>Record changed after the decision was sealed on-chain.</strong> AuditRegistry still holds the original hash (see "On the blockchain").</>}
+        {!chainOk && <><strong>Block {rewrittenIndex + 1} was rewritten;</strong> the chain breaks at block {rewrittenIndex + 2}. Hiding it means re-sealing all later blocks on every copy.</>}
       </p>
     </div>}
 
@@ -357,14 +357,14 @@ export function BlockchainExplorer({Hero}) {
   useEffect(() => {
     if (!playing) return undefined;
     if (step >= last) { setPlaying(false); return undefined; }
-    const id = setTimeout(() => setStep((s) => s + 1), reducedMotion() ? 900 : AUTOPLAY_MS);
+    const id = setTimeout(() => setStep((s) => s + 1), prefersReducedMotion() ? 900 : AUTOPLAY_MS);
     return () => clearTimeout(id);
   }, [playing, step, last]);
 
   const go = (target) => { setPlaying(false); setDeclined(false); setStep(Math.max(0, Math.min(last, target))); };
 
   return <>
-    {Hero && <Hero eyebrow="Blockchain" title="How a loan becomes a tamper-proof record" subtitle="Follow one application from the first click to the payout, and see what the chain keeps at every step." compact/>}
+    {Hero && <Hero eyebrow="Blockchain" title="How a loan becomes a tamper-proof record" subtitle="One loan, from application to payout, and what the chain keeps." compact/>}
     <div className="lg-explorer">
       <aside className="card lg-story">
         <div className="lg-story-controls">
@@ -382,17 +382,17 @@ export function BlockchainExplorer({Hero}) {
             </button>
             {i === step && <div className="lg-step-body">
               {playing && <span key={step} className="lg-step-progress" style={{animationDuration: `${AUTOPLAY_MS}ms`}}/>}
-              <h3><Database size={15}/>In the app</h3><p>{s.app}</p>
-              <h3><Blocks size={15}/>On the chain</h3><p>{s.chain}</p>
+              <h3><Database size={15}/>In the app</h3><ul className="lg-points">{s.app.map((point) => <li key={point}>{point}</li>)}</ul>
+              <h3><Blocks size={15}/>On the chain</h3><ul className="lg-points">{s.chain.map((point) => <li key={point}>{point}</li>)}</ul>
             </div>}
           </li>)}
         </ol>
         <button className="secondary lg-what-if" onClick={() => { setPlaying(false); setDeclined((d) => !d); }} aria-pressed={declined}>
-          {declined ? 'Back to the approved loan' : 'What if the underwriter declines?'}
+          {declined ? 'Back to approved' : 'What if it\'s declined?'}
         </button>
         <p className="lg-story-foot">{declined
-          ? 'The chain breaks at the decision. Retry brings the approved story back.'
-          : step === last ? 'Now try to change it: the controls are under the chain.' : 'A made-up application, for demonstration.'}</p>
+          ? 'The chain breaks at the decision. Retry restores it.'
+          : step === last ? 'Now try changing it, below the chain.' : 'A made-up demo application.'}</p>
       </aside>
       <LedgerView application={application} history={history} title="Sample loan" controls={(step === last || declined) && !playing}
         onRetry={declined ? () => setDeclined(false) : undefined} sceneHeight={480}/>

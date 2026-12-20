@@ -7,25 +7,25 @@ export const STAGE_DEFS = [
     id: 'Applied',
     title: 'Application sealed',
     icon: 'document',
-    description: 'The borrower submits the application. AL-Core stores the record, and the chain keeps its fingerprint.',
+    description: 'Application submitted. Its fingerprint is sealed on-chain.',
   },
   {
     id: 'AI Deliberated',
     title: 'AI assessment',
     icon: 'chip',
-    description: 'The AI committee checks affordability, values the property, reads current ECB rates and votes.',
+    description: 'AI checks affordability, value and ECB rates, then votes.',
   },
   {
     id: 'Underwriter Approved',
     title: 'Underwriter decision',
     icon: 'shield',
-    description: 'A bank underwriter reviews the assessment and approves or declines the loan.',
+    description: 'An underwriter approves or declines the loan.',
   },
   {
     id: 'Funded',
     title: 'Funded',
     icon: 'coin',
-    description: 'The bank pays out and the mortgage starts. The chain now holds the full, shared history.',
+    description: 'Bank pays out. The chain holds the full shared history.',
   },
 ];
 
@@ -59,10 +59,10 @@ export function stagesFromLedger({history = [], application = {}, verdicts = [],
   let reason = '';
   if (brokenStage >= 0) {
     failedAt = brokenStage;
-    reason = `Chain broken: block ${brokenBlock + 1} still expects the old seal of block ${brokenBlock}.`;
+    reason = `Chain broken: block ${brokenBlock + 1} expects block ${brokenBlock}'s old seal.`;
   } else if (onChainChanged) {
     failedAt = STAGE_DEFS.findIndex((stage) => stage.id === 'Underwriter Approved');
-    reason = 'Changed after it was sealed: the record no longer matches the decision hash in AuditRegistry.';
+    reason = 'Changed after sealing: no longer matches the decision hash in AuditRegistry.';
   } else if (closed && reached < STAGE_DEFS.length) {
     failedAt = reached;
     const declined = application.decision?.outcome === 'Declined';
