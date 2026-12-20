@@ -15,6 +15,11 @@ firebaseBom = "34.4.0"
 googleServices = "4.5.0"
 okhttp = "4.12.0"
 coroutinesPlayServices = "1.10.2"
+# 24.x is compiled with Kotlin 2.3; stay on 23.x while the project is on Kotlin 2.2
+stripe = "23.26.0"
+# Google sign-in: Credential Manager shows the account picker, googleid reads its ID token
+credentials = "1.5.0"
+googleid = "1.1.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -38,6 +43,10 @@ firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.r
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
 kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-play-services", version.ref = "coroutinesPlayServices" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+stripe-android = { group = "com.stripe", name = "stripe-android", version.ref = "stripe" }
+androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }
+androidx-credentials-play-services = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }
+googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 
 [plugins]
 google-services = { id = "com.google.gms.google-services", version.ref = "googleServices" }
