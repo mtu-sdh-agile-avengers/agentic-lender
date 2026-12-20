@@ -51,3 +51,21 @@ test('each stage points at its block; a declined stage shows the block that clos
   const stages = stagesFromLedger({history, application, blocks: closed.blocks});
   assert.deepEqual(stages.map((s) => s.blockIndex), [0, 1, 2, null]);
 });
+
+test('the real chain says the record changed: the decision stage fails, later ones wait', () => {
+  const blocks = H.map((change, i) => ({hash: `0x${i}`, actor: 'Underwriter', timestamp: change.changedAt}));
+  const stages = stagesFromLedger({history: H, application: SAMPLE_APPLICATION, blocks, onChainChanged: true});
+  assert.deepEqual(statuses(stages), ['success', 'success', 'failed', 'pending']);
+  assert.match(stages[2].reason, /AuditRegistry/);
+  assert.equal(stages[2].blockIndex, 2);
+});
+
+test('a declined loan changed after it was sealed still shows its closing block', () => {
+  const history = [...H.slice(0, 2), {status: 'Closed', changedById: SAMPLE_APPLICATION.bankOfficerId, changedAt: H[2].changedAt}];
+  const application = {...SAMPLE_APPLICATION, decision: {...SAMPLE_APPLICATION.decision, outcome: 'Declined'}};
+  const blocks = history.map((change, i) => ({hash: `0x${i}`, actor: 'Underwriter', timestamp: change.changedAt}));
+  const stages = stagesFromLedger({history, application, blocks, onChainChanged: true});
+  assert.equal(stages[2].status, 'failed');
+  assert.match(stages[2].reason, /AuditRegistry/);
+  assert.equal(stages[2].blockIndex, 2);
+});

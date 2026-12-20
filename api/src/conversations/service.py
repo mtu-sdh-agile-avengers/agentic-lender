@@ -3,15 +3,21 @@ from dataclasses import dataclass
 
 from src.auth.enums import UserRole
 from src.auth.models import CurrentUserModel
+from src.conversations.enums import ConversationKind
 from src.conversations.exceptions import (
     ConversationNotFoundError,
     EmptyMessageError,
     NoStaffAssignedError,
+    StaffConversationUnavailableError,
 )
 from src.conversations.models import MAX_MESSAGE_LENGTH, ConversationModel, MessageModel
 from src.conversations.repository import ConversationFirestoreRepository
-from src.loan_applications.access import has_view_access
-from src.loan_applications.exceptions import LoanApplicationNotFoundError
+from src.loan_applications.access import has_modify_access, has_view_access
+from src.loan_applications.exceptions import (
+    LoanApplicationAccessError,
+    LoanApplicationNotFoundError,
+)
+from src.loan_applications.models import LoanApplicationModel
 from src.loan_applications.ports import LoanApplicationRepositoryPort
 from src.users.models import UserProfileModel
 from src.users.ports import UserProfileRepositoryPort
@@ -64,10 +70,14 @@ class ConversationService:
         *,
         with_officer: bool = False,
     ) -> ConversationModel:
-        """Opens (i.e., creates) conversation about a loan application between its borrower and the staff member handling it (broker / bank officer).
+        """Opens (i.e., creates) conversation about a loan application.
+
+        A borrower talks to the staff member handling the application (broker / bank officer). The broker and
+        the bank officer assigned to the application talk to each other instead (see `_open_staff_conversation`).
 
         Args:
-            with_officer: if True, then conversation will be opened with related officer, otherwise with broker.
+            with_officer: borrowers only: if True, then conversation will be opened with related officer, otherwise
+                with broker. Ignored for brokers and bank officers.
             current_user: user who sent the request; must be able to view the application.
             loan_application_id: ID of the loan application the conversation is about.
 
@@ -76,11 +86,16 @@ class ConversationService:
 
         Raises:
             LoanApplicationNotFoundError: if the application does not exist or the current user may not view it.
+            LoanApplicationAccessError: if a broker can view the application (unclaimed) but is not assigned to it.
             NoStaffAssignedError: if neither a broker nor a bank officer is assigned to the application yet.
+            StaffConversationUnavailableError: if a broker opens it before a bank officer is assigned.
         """
         application = await self._applications.get_loan_application(loan_application_id)
         if application is None or not has_view_access(current_user, application):
             raise LoanApplicationNotFoundError(loan_application_id)
+
+        if current_user.role in (UserRole.BROKER, UserRole.BANK_OFFICER):
+            return await self._open_staff_conversation(current_user, application)
 
         staff_id = (
             application.bank_officer_id if with_officer else application.broker_id
@@ -97,6 +112,43 @@ class ConversationService:
                 borrower_id=application.borrower_id,
                 staff_id=staff_id,
                 participant_ids=[application.borrower_id, staff_id],
+            )
+        )
+
+    async def _open_staff_conversation(
+        self, current_user: CurrentUserModel, application: LoanApplicationModel
+    ) -> ConversationModel:
+        """Opens the conversation between the broker and the bank officer assigned to the application.
+
+        The borrower is not a participant, so it never appears in their inbox. There is one conversation per
+        broker and bank officer pair: if either of them changes, the new pair gets a new conversation and the
+        earlier one stays with the two people who wrote it.
+
+        Args:
+            current_user: the application's broker or bank officer.
+            application: the loan application the conversation is about.
+
+        Returns:
+            ConversationModel: the newly created conversation, or the existing one if it was opened before.
+
+        Raises:
+            LoanApplicationAccessError: if the current user is not assigned to the application.
+            StaffConversationUnavailableError: if no bank officer is assigned to the application yet.
+        """
+        if not has_modify_access(current_user, application):
+            raise LoanApplicationAccessError(application.loan_application_id)
+
+        broker_id, officer_id = application.broker_id, application.bank_officer_id
+        if broker_id is None or officer_id is None:
+            raise StaffConversationUnavailableError
+
+        return await self._conversations.create_conversation(
+            ConversationModel(
+                # e.g., app-1_staff_<broker uid>_<bank officer uid>
+                id=f"{application.loan_application_id}_staff_{broker_id}_{officer_id}",
+                loan_application_id=application.loan_application_id,
+                kind=ConversationKind.STAFF,
+                participant_ids=[broker_id, officer_id],
             )
         )
 

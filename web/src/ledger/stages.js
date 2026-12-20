@@ -7,25 +7,25 @@ export const STAGE_DEFS = [
     id: 'Applied',
     title: 'Application sealed',
     icon: 'document',
-    description: 'The borrower submits the application. AL-Core stores the record, and the chain keeps its fingerprint.',
+    description: 'Application submitted. Its fingerprint is sealed on-chain.',
   },
   {
     id: 'AI Deliberated',
     title: 'AI assessment',
     icon: 'chip',
-    description: 'The AI committee checks affordability, values the property, reads current ECB rates and votes.',
+    description: 'AI checks affordability, value and ECB rates, then votes.',
   },
   {
     id: 'Underwriter Approved',
     title: 'Underwriter decision',
     icon: 'shield',
-    description: 'A bank underwriter reviews the assessment and approves or declines the loan.',
+    description: 'An underwriter approves or declines the loan.',
   },
   {
     id: 'Funded',
     title: 'Funded',
     icon: 'coin',
-    description: 'The bank pays out and the mortgage starts. The chain now holds the full, shared history.',
+    description: 'Bank pays out. The chain holds the full shared history.',
   },
 ];
 
@@ -42,9 +42,11 @@ export const STATUS_LABELS = {
  * @param {object} [args.application]  AL-Core application (decision, ids)
  * @param {{contentOk: boolean, linkOk: boolean}[]} [args.verdicts]  per-block verification
  * @param {{hash: string, actor: string, timestamp: string}[]} [args.blocks]  ledger blocks
+ * @param {boolean} [args.onChainChanged]  AL-Core found the record changed since the decision was
+ *   sealed in AuditRegistry (GET .../settlement/verification): the decision stage fails
  * @returns {{id, title, description, icon, status, reason?, blockIndex: number|null, meta: [string, string][]}[]}
  */
-export function stagesFromLedger({history = [], application = {}, verdicts = [], blocks = []}) {
+export function stagesFromLedger({history = [], application = {}, verdicts = [], blocks = [], onChainChanged = false}) {
   const visited = history.map((change) => change.status);
   const closed = visited[visited.length - 1] === 'Closed';
   const reached = STAGE_DEFS.filter((stage) => visited.includes(stage.id)).length;
@@ -57,7 +59,10 @@ export function stagesFromLedger({history = [], application = {}, verdicts = [],
   let reason = '';
   if (brokenStage >= 0) {
     failedAt = brokenStage;
-    reason = `Chain broken: block ${brokenBlock + 1} still expects the old seal of block ${brokenBlock}.`;
+    reason = `Chain broken: block ${brokenBlock + 1} expects block ${brokenBlock}'s old seal.`;
+  } else if (onChainChanged) {
+    failedAt = STAGE_DEFS.findIndex((stage) => stage.id === 'Underwriter Approved');
+    reason = 'Changed after sealing: no longer matches the decision hash in AuditRegistry.';
   } else if (closed && reached < STAGE_DEFS.length) {
     failedAt = reached;
     const declined = application.decision?.outcome === 'Declined';
@@ -72,8 +77,9 @@ export function stagesFromLedger({history = [], application = {}, verdicts = [],
     else if (at >= 0) status = 'success';
     else if (index === reached && !closed) status = 'processing';
     // the stage a loan was closed at shows the block that closed it (the decline is sealed too)
-    const closedHere = status === 'failed' && brokenStage < 0 && closed && at < 0;
-    const blockIndex = at >= 0 ? at : closedHere ? visited.length - 1 : null;
+    const closedHere = status === 'failed' && brokenStage < 0 && !onChainChanged && closed && at < 0;
+    const onChainHere = status === 'failed' && onChainChanged && closed && at < 0 && stage.id === 'Underwriter Approved';
+    const blockIndex = at >= 0 ? at : closedHere || onChainHere ? visited.length - 1 : null;
     const block = blockIndex !== null ? blocks[blockIndex] ?? null : null;
 
     const meta = [];

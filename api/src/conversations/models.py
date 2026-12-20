@@ -3,6 +3,7 @@ import datetime
 from pydantic import BaseModel, Field
 
 from src.auth.enums import UserRole
+from src.conversations.enums import ConversationKind
 from src.utils import _get_utc_now
 
 MAX_MESSAGE_LENGTH = 2000
@@ -12,10 +13,12 @@ PREVIEW_LENGTH = 120
 class ConversationModel(BaseModel):
     id: str
     loan_application_id: str
+    kind: ConversationKind = ConversationKind.BORROWER  # older documents have no kind
 
-    borrower_id: str
-    staff_id: str
-    participant_ids: list[str]  # [borrower_id, [staff_id]]; queried with array_contains
+    borrower_id: str | None = None  # `None` in a staff conversation
+    staff_id: str | None = None  # the borrower's broker or bank officer; `None` in a staff conversation
+    # borrower: [borrower_id, staff_id]; staff: [broker_id, bank_officer_id]; queried with array_contains
+    participant_ids: list[str]
     unread_by: list[str] = Field(
         default_factory=list
     )  # participants with unseen messages

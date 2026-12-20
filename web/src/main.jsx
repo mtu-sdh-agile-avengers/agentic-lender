@@ -6,7 +6,7 @@ import {
   Building2, ShieldCheck, BrainCircuit, TrendingUp, Download, Link2,
   Play, UserRoundCheck, Gauge, LineChart, Menu, X, Clock3, ArrowRight, ArrowLeft,
   CircleCheckBig, CircleX, ClipboardCheck, Sparkles, Landmark, WalletCards,
-  Save, RotateCcw, Blocks
+  Save, RotateCcw, Blocks, MessageSquare, Send
 } from 'lucide-react';
 import './styles.css';
 import './aero.css';
@@ -15,7 +15,11 @@ import {LedgerView, BlockchainExplorer} from './ledger/LedgerView.jsx';
 import {signIn, observeSession, logoutUser, resetPassword} from './authAPI.js';
 import {authErrorMessage} from './authErrors.js';
 import {getMyProfile, profileErrorMessage, roleLabel, listLoanApplications, getLoanApplication, loanErrorMessage, LOAN_STATUSES, RISK_TIERS, LTV_GROUPS,
-  claimLoanApplication, releaseLoanApplication, requestAssessment, getLatestAssessment, actionErrorMessage} from './api.js';
+  claimLoanApplication, releaseLoanApplication, requestAssessment, getLatestAssessment, actionErrorMessage,
+  listConversations, openStaffConversation, listMessages, sendMessage, MAX_MESSAGE_LENGTH} from './api.js';
+import {STAFF, canMessageColleague, colleagueLabel, otherPerson, visibleConversations, unreadCount} from './messages/messages.js';
+import {VineLoader, useAuditAnimation, rememberStartedRun} from './assessment/VineLoader.jsx';
+import {useReducedMotion} from './reducedMotion.js';
 import {canClaim, canRelease, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits} from './assessment/assessment.js';
 
@@ -61,6 +65,8 @@ function App(){
   // Kept here so "Back to pipeline" returns to the same tab, filters and page.
   const [pipelineQuery,setPipelineQuery] = useState(DEFAULT_PIPELINE_QUERY);
   const [loanId,setLoanId] = useState(null);
+  // The conversation open on the Messages page; a loan file can choose it ("Message the underwriter").
+  const [conversationId,setConversationId] = useState(null);
 
   useEffect(()=>{
     if(authConfigurationError) return;
@@ -77,6 +83,7 @@ function App(){
         setMobileOpen(false);
         setPipelineQuery(DEFAULT_PIPELINE_QUERY);
         setLoanId(null);
+        setConversationId(null);
       } catch(error) {
         if(current===version) setSession({user:null,loading:false,error:authErrorMessage(error)});
       }
@@ -105,6 +112,8 @@ function App(){
     return ()=>{cancelled=true;};
   },[session.user]);
 
+  const [unreadMessages,setUnreadMessages]=useUnreadMessages(Boolean(profile.data)&&profile.data.role!==BORROWER_ROLE,page);
+
   async function handleLogout(){
     if(loggingOut) return;
     setLoggingOut(true);setLogoutError('');
@@ -121,7 +130,8 @@ function App(){
     :<span>Signing out...</span>}</div>;
 
   return <div className="app-shell">
-    <Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} onLogout={handleLogout} loggingOut={loggingOut}/>
+    <Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} onLogout={handleLogout} loggingOut={loggingOut}
+      unreadMessages={unreadMessages}/>
     <div className="main-shell">
       <Topbar setMobileOpen={setMobileOpen}
         name={profile.data?.full_name||session.user.displayName||session.user.email||'Signed-in user'}
@@ -133,9 +143,12 @@ function App(){
         {page==='pipeline' && <Pipeline role={profile.data?.role} query={pipelineQuery} setQuery={setPipelineQuery}
           onOpenApplication={id=>{setLoanId(id);setPage('loan');}}/>}
         {page==='loan' && <LoanFile applicationId={loanId} currentUid={session.user.uid} role={profile.data?.role}
-          onBack={()=>setPage('pipeline')} onOpenAudit={()=>setPage('audit')}/>}
+          onBack={()=>setPage('pipeline')} onOpenAudit={()=>setPage('audit')}
+          onOpenConversation={id=>{setConversationId(id);setPage('messages');}}/>}
         {page==='audit' && <AuditPage applicationId={loanId} currentUid={session.user.uid}
           onOpenFile={()=>setPage('loan')} onOpenPipeline={()=>setPage('pipeline')}/>}
+        {page==='messages' && <MessagesPage selectedId={conversationId} onSelect={setConversationId} onUnreadChange={setUnreadMessages}
+          onOpenApplication={id=>{setLoanId(id);setPage('loan');}}/>}
         {page==='stress' && <Stress scenario={scenario} setScenario={setScenario}/>} 
         {page==='decision' && <Decision decision={decision} setDecision={setDecision}/>} 
         {page==='ledger' && <BlockchainExplorer Hero={Hero}/>}
@@ -148,12 +161,14 @@ function App(){
   </div>
 }
 
-function Sidebar({page,setPage,mobileOpen,setMobileOpen,onLogout,loggingOut}){
+function Sidebar({page,setPage,mobileOpen,setMobileOpen,onLogout,loggingOut,unreadMessages}){
   return <>
     <aside className={`sidebar ${mobileOpen?'open':''}`} aria-label="Primary navigation">
       <div className="brand"><Leaf size={25}/><span>Agentic Lender</span></div>
       <nav>
         {navItems.map(([id,label,Icon])=><button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMobileOpen(false)}}><Icon size={19}/><span>{label}</span></button>)}
+        <button className={page==='messages'?'active':''} onClick={()=>{setPage('messages');setMobileOpen(false)}}><MessageSquare size={19}/><span>Messages</span>
+          {unreadMessages>0&&<span className="nav-badge">{unreadMessages}<span className="visually-hidden"> unread</span></span>}</button>
         <button className={page==='audit'?'active':''} onClick={()=>{setPage('audit');setMobileOpen(false)}}><BrainCircuit size={19}/>AI Audit</button>
         <button className={page==='stress'?'active':''} onClick={()=>{setPage('stress');setMobileOpen(false)}}><Gauge size={19}/>Stress Testing</button>
         <button className={page==='decision'?'active':''} onClick={()=>{setPage('decision');setMobileOpen(false)}}><Link2 size={19}/>Settlement</button>
@@ -326,7 +341,7 @@ function Pipeline({role,query,setQuery,onOpenApplication}){
 }
 
 // One loan application from AL-Core (GET /api/v1/loan-applications/{id}).
-function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
+function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenConversation}){
   const [reloadKey,setReloadKey]=useState(0);
   const [result,setResult]=useState({loading:Boolean(applicationId),error:'',data:null});
   const [action,setAction]=useState({pending:'',error:''});
@@ -343,9 +358,9 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
 
   // Re-reads the application without a loading screen, e.g. when an AI run moves it to "AI Deliberated".
   function refreshApplication(){
-    getLoanApplication(applicationId).then(data=>setResult(current=>({...current,data}))).catch(()=>{});
+    return getLoanApplication(applicationId).then(data=>setResult(current=>({...current,data}))).catch(()=>{});
   }
-  const assessment=useLatestAssessment(applicationId,refreshApplication);
+  const assessment=useLatestAssessment(applicationId,refreshApplication,result.data?.assessmentId);
 
   // Claim / return: AL-Core answers with the updated application.
   async function runAction(kind,request){
@@ -354,6 +369,18 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
       const updated=await request(applicationId);
       setResult(current=>({...current,data:updated}));
       setAction({pending:'',error:''});
+    } catch(error){
+      setAction({pending:'',error:actionErrorMessage(error)});
+    }
+  }
+
+  // Opens (or reuses) the conversation with the other assignee, then shows it on the Messages page.
+  async function messageColleague(){
+    setAction({pending:'message',error:''});
+    try {
+      const conversation=await openStaffConversation(applicationId);
+      setAction({pending:'',error:''});
+      onOpenConversation(conversation.id);
     } catch(error){
       setAction({pending:'',error:actionErrorMessage(error)});
     }
@@ -413,11 +440,13 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
         ]}/>
         {a.decision&&<div className="callout"><strong>Reason</strong><p>{a.decision.reason}</p>
           {a.decision.conditions.length>0&&<ul>{a.decision.conditions.map(condition=><li key={condition}>{condition}</li>)}</ul>}</div>}
-        {(canClaim(a,role)||canRelease(a,currentUid))&&<div className="settings-action-buttons card-actions">
+        {(canClaim(a,role)||canRelease(a,currentUid)||canMessageColleague(a,currentUid))&&<div className="settings-action-buttons card-actions">
           {canClaim(a,role)&&<button className="primary" disabled={!!action.pending} onClick={()=>runAction('claim',claimLoanApplication)}>
             <UserRoundCheck size={16}/>{action.pending==='claim'?'Claiming...':'Claim application'}</button>}
           {canRelease(a,currentUid)&&<button className="secondary" disabled={!!action.pending} onClick={()=>runAction('release',releaseLoanApplication)}>
             <RotateCcw size={16}/>{action.pending==='release'?'Returning...':'Return to unclaimed'}</button>}
+          {canMessageColleague(a,currentUid)&&<button className="secondary" disabled={!!action.pending} onClick={messageColleague}>
+            <MessageSquare size={16}/>{action.pending==='message'?'Opening...':`Message the ${colleagueLabel(a,currentUid)}`}</button>}
         </div>}
         {action.error&&<p className="auth-error" role="alert">{action.error}</p>}
       </Card>
@@ -427,7 +456,7 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
         <time dateTime={change.changedAt}>{formatDateTime(change.changedAt)}</time><strong>{change.status}</strong><span>by {actor(change.changedById)}</span>
       </li>)}</ol>
     </Card>
-    <LedgerView application={a}/>
+    <LedgerView application={a} currentUid={currentUid} onSettled={refreshApplication}/>
   </>;
 }
 
@@ -435,19 +464,26 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit}){
 // running, the page asks again every few seconds: AL-Core checks the AI engine on each request.
 // onFinished runs once a run this page watched completes (the application's status has changed).
 const ASSESSMENT_POLL_MS=3000;
-function useLatestAssessment(applicationId,onFinished){
+// expectedRunId: the run the application itself names (its assessmentId), when known.
+function useLatestAssessment(applicationId,onFinished,expectedRunId){
   const [state,setState]=useState({loading:Boolean(applicationId),error:'',data:null});
   const [starting,setStarting]=useState(false);
   const [startError,setStartError]=useState('');
+  // a run being started here, from the click until its outcome is loaded: {from: the run shown before it}
+  const [launch,setLaunch]=useState(null);
+  const requestOpen=useRef(false);
   const [pollKey,setPollKey]=useState(0);
   const lastStatus=useRef(null);
   const onFinishedRef=useRef(onFinished);
   onFinishedRef.current=onFinished;
+  const expectedRef=useRef(expectedRunId);
+  expectedRef.current=expectedRunId;
 
   useEffect(()=>{
     if(!applicationId) return;
     let cancelled=false;
     let timer;
+    let missing=0;
     async function check(){
       try {
         const data=await getLatestAssessment(applicationId);
@@ -455,34 +491,49 @@ function useLatestAssessment(applicationId,onFinished){
         const wasRunning=isRunning({status:lastStatus.current});
         lastStatus.current=data.status;
         setState({loading:false,error:'',data});
+        if(!requestOpen.current) setLaunch(null);
         if(isRunning(data)) timer=setTimeout(check,ASSESSMENT_POLL_MS);
         else if(wasRunning) onFinishedRef.current?.(data);
       } catch(error){
         if(cancelled) return;
-        // The application itself loaded, so 404 here means it has never been assessed.
-        if(error?.status===404) setState({loading:false,error:'',data:null});
+        if(error?.status===404){
+          // AL-Core links a new run to the application a moment before it saves the run, so an
+          // application can name a run that is not readable yet: ask again shortly.
+          if(expectedRef.current&&missing<5){missing++;timer=setTimeout(check,800);return;}
+          setState({loading:false,error:'',data:null}); // otherwise: never assessed
+        }
         else setState(current=>({...current,loading:false,error:loanErrorMessage(error,'The AI assessment could not be loaded. Please try again.')}));
+        if(!requestOpen.current) setLaunch(null);
       }
     }
     check();
     return ()=>{cancelled=true;clearTimeout(timer);};
   },[applicationId,pollKey]);
 
+  // the application names a run other than the one shown (it was started a moment ago): load it
+  useEffect(()=>{
+    if(expectedRunId&&!state.loading&&state.data?.assessmentId!==expectedRunId) setPollKey(key=>key+1);
+  },[expectedRunId]); // only when the application's run changes, not on every state change
+
   async function start(){
     if(starting) return;
-    setStarting(true);setStartError('');
+    requestOpen.current=true;
+    setStarting(true);setStartError('');setLaunch({from:state.data?.assessmentId??null});
     try {
       const data=await requestAssessment(applicationId);
+      rememberStartedRun(data.assessmentId); // the audit page plays its animation even if the run ends before it opens
       lastStatus.current=data.status;
       setState({loading:false,error:'',data});
+      setLaunch(null);
     } catch(error){
-      setStartError(actionErrorMessage(error)); // a run the AI engine refused is saved as failed
+      setStartError(actionErrorMessage(error)); // a run the AI engine refused is saved as failed: the reload below loads it
     } finally {
+      requestOpen.current=false;
       setStarting(false);
       setPollKey(key=>key+1);
     }
   }
-  return {...state,starting,startError,start,reload:()=>setPollKey(key=>key+1)};
+  return {...state,starting,startError,launch,start,reload:()=>setPollKey(key=>key+1)};
 }
 
 function AssessmentRunButton({application,uid,assessment}){
@@ -538,7 +589,17 @@ function AuditPage({applicationId,currentUid,onOpenFile,onOpenPipeline}){
   function refreshApplication(){
     getLoanApplication(applicationId).then(data=>setApp(current=>({...current,data}))).catch(()=>{});
   }
-  const assessment=useLatestAssessment(applicationId,refreshApplication);
+  const assessment=useLatestAssessment(applicationId,refreshApplication,app.data?.assessmentId);
+  // vines grow while the committee works, then bloom (or wilt) before the results show
+  const reducedMotion=useReducedMotion();
+  const animation=useAuditAnimation(assessment.loading?undefined:(assessment.data?.status??null),reducedMotion,assessment.data?.assessmentId,assessment.launch);
+  const bloomed=useRef(false);
+  useEffect(()=>{
+    if(animation.phase==='blooming') bloomed.current=true;
+    else if(animation.phase==='growing') bloomed.current=false;
+    // refresh the header's status once the outcome is known (also for a run that ended before the page opened)
+    if(animation.phase==='blooming'||animation.phase==='wilting') refreshApplication();
+  },[animation.phase]);
 
   const hero=<Hero eyebrow="AI audit" title="AL-AI Audit & Deliberation Console" subtitle="Multi-agent analysis, reasoning, and final recommendation for transparent decisions." compact/>;
   if(!applicationId) return <>{hero}<Card><div className="empty" role="status">
@@ -564,13 +625,21 @@ function AuditPage({applicationId,currentUid,onOpenFile,onOpenPipeline}){
     {assessment.error&&<p className="auth-error" role="alert">{assessment.error} <button className="text-link" onClick={assessment.reload}>Try again</button></p>}
   </>;
 
+  if(['growing','blooming','wilting'].includes(animation.phase)) return <>{hero}{header}
+    <Card title="AI committee" icon={BrainCircuit}>
+      <VineLoader phase={animation.phase} status={assessment.launch?'queued':run?.status} since={animation.since} reduced={reducedMotion}/>
+      {assessment.error&&<p className="auth-error" role="alert">{assessment.error} <button className="text-link" onClick={assessment.reload}>Try again</button></p>}
+    </Card>
+  </>;
+
   if(!run||run.status!=='done'||!run.decision) return <>{hero}{header}
     <Card title="AI committee" icon={BrainCircuit}>
-      <p role="status">{!run
+      {run?.status==='failed'&&<VineLoader phase="failed" status="failed" reduced={reducedMotion} compact/>}
+      <p role={run?.status==='failed'?undefined:'status'}>{!run
         ?(canRunAssessment(a,currentUid)?'This application has not been assessed yet. Run the AI committee to see its recommendation and reasoning.'
           :'This application has not been assessed yet. The assigned broker or underwriter can run the AI committee.')
         :isRunning(run)?'The AI committee is deliberating. This page updates automatically every few seconds.'
-        :run.status==='failed'?`The last run failed${run.error?`: ${run.error}`:'.'}`
+        :run.status==='failed'?`${run.error?`Reason: ${run.error}.`:'No reason was given.'} You can run it again.`
         :'The run finished without a recommendation.'}</p>
       {runControls}
     </Card>
@@ -581,8 +650,7 @@ function AuditPage({applicationId,currentUid,onOpenFile,onOpenPipeline}){
   const limits=breachedLimits(run);
   const factors=riskFactors(run.risk);
   const VerdictIcon={Approve:CircleCheckBig,Decline:CircleX,'Conditionally Approve':ClipboardCheck}[verdict.decision]||AlertTriangle;
-  return <>
-    {hero}{header}
+  const results=<>
     <section className="two-col-grid">
       <Card title="AI Recommendation" icon={Sparkles}>
         <div className="recommendation"><VerdictIcon/><div><span className="eyebrow">Recommendation</span><h3>{verdict.decision}</h3>{verdict.reason&&<p>{verdict.reason}</p>}</div></div>
@@ -618,6 +686,158 @@ function AuditPage({applicationId,currentUid,onOpenFile,onOpenPipeline}){
       </li>)}</ol>:<p className="sample-muted">No reasoning steps were recorded for this run.</p>}
       <p className="sample-muted audit-footnote">Finished {formatDateTime(run.finishedAt)} · interest rate used {run.ratePercent}%</p>
     </Card>
+  </>;
+  // after the bloom, the results fade in; when the page opens on a finished run they are just there
+  return <>{hero}{header}{bloomed.current?<div className="al-reveal">{results}</div>:results}</>;
+}
+
+// Messages (ALG4-105, GET/POST /api/v1/conversations/...). The broker and the underwriter of an
+// application message each other (started from the loan file); borrowers start conversations from
+// AL Mobile and are answered here. Nothing is pushed, so the inbox and the open thread poll.
+const INBOX_POLL_MS=15000;
+const THREAD_POLL_MS=10000;
+const UNREAD_POLL_MS=30000;
+
+// Unread conversations for the sidebar badge: checked every 30 s and on every page change; the
+// Messages page also reports its own count as it refreshes.
+function useUnreadMessages(enabled,page){
+  const [count,setCount]=useState(0);
+  useEffect(()=>{
+    if(!enabled){setCount(0);return;}
+    let cancelled=false;
+    let timer;
+    async function check(){
+      try {
+        const items=await listConversations();
+        if(!cancelled) setCount(unreadCount(items));
+      } catch {
+        // keep the last count; the Messages page shows errors
+      }
+      if(!cancelled) timer=setTimeout(check,UNREAD_POLL_MS);
+    }
+    check();
+    return ()=>{cancelled=true;clearTimeout(timer);};
+  },[enabled,page]);
+  return [count,setCount];
+}
+
+function MessagesPage({selectedId,onSelect,onUnreadChange,onOpenApplication}){
+  const [inbox,setInbox]=useState({loading:true,error:'',items:[]});
+  const [inboxKey,setInboxKey]=useState(0);
+  const onUnreadChangeRef=useRef(onUnreadChange);
+  onUnreadChangeRef.current=onUnreadChange;
+  useEffect(()=>{
+    let cancelled=false;
+    let timer;
+    async function load(){
+      try {
+        const items=await listConversations();
+        if(cancelled) return;
+        setInbox({loading:false,error:'',items});
+        onUnreadChangeRef.current?.(unreadCount(items));
+      } catch(error){
+        if(!cancelled) setInbox(current=>({...current,loading:false,error:loanErrorMessage(error,'Messages could not be loaded. Please try again.')}));
+      }
+      if(!cancelled) timer=setTimeout(load,INBOX_POLL_MS);
+    }
+    load();
+    return ()=>{cancelled=true;clearTimeout(timer);};
+  },[inboxKey]);
+  const selected=inbox.items.find(conversation=>conversation.id===selectedId)||null;
+  const shown=visibleConversations(inbox.items,selectedId);
+  const unread=unreadCount(inbox.items);
+  return <>
+    <Hero eyebrow="Communication" title="Messages" subtitle="Talk to the broker or underwriter on your applications, and answer borrowers." compact/>
+    <section className="messages-layout">
+      <Card title={`Inbox${unread?` · ${unread} unread`:''}`} icon={MessageSquare}>
+        {inbox.error&&<p className="auth-error" role="alert">{inbox.error}</p>}
+        {inbox.loading?<p className="sample-muted" role="status">Loading conversations...</p>
+          :!shown.length?<p className="sample-muted">No messages yet. To write to the underwriter or broker on an application, open its loan file and choose "Message the underwriter" (or broker). Borrowers write from the AL Mobile app.</p>
+          :<ul className="inbox-list">{shown.map(conversation=>{
+            const person=otherPerson(conversation);
+            return <li key={conversation.id}>
+              <button aria-current={conversation.id===selectedId} onClick={()=>onSelect(conversation.id)}>
+                <span className="inbox-top"><strong>{person.name}</strong><time dateTime={conversation.lastMessageAt}>{formatDateTime(conversation.lastMessageAt)}</time></span>
+                <span className="inbox-app"><span className={`inbox-tag${conversation.kind===STAFF?' staff':''}`}>{person.role}</span>Application {conversation.loanApplicationId.slice(0,8)}</span>
+                <span className="inbox-preview">{conversation.lastMessagePreview||'No messages yet'}</span>
+                {conversation.unread&&<i className="unread-dot"><span className="visually-hidden">Unread</span></i>}
+              </button>
+            </li>;
+          })}</ul>}
+      </Card>
+      <Card title={selected?otherPerson(selected).name:'Conversation'} icon={UserRoundCheck}>
+        {selected
+          ?<ConversationThread key={selected.id} conversation={selected} onOpenApplication={onOpenApplication} onActivity={()=>setInboxKey(key=>key+1)}/>
+          :<p className="sample-muted">Choose a conversation from the inbox.</p>}
+      </Card>
+    </section>
+  </>;
+}
+
+function ConversationThread({conversation,onOpenApplication,onActivity}){
+  const [state,setState]=useState({loading:true,error:'',messages:[]});
+  const [draft,setDraft]=useState('');
+  const [sending,setSending]=useState(false);
+  const [sendError,setSendError]=useState('');
+  const listRef=useRef(null);
+  const onActivityRef=useRef(onActivity);
+  onActivityRef.current=onActivity;
+  const mounted=useRef(true);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
+
+  async function load(){
+    try {
+      const messages=await listMessages(conversation.id); // also marks the conversation read
+      if(mounted.current) setState({loading:false,error:'',messages});
+    } catch(error){
+      if(mounted.current) setState(current=>({...current,loading:false,error:loanErrorMessage(error,'Messages could not be loaded. Please try again.')}));
+    }
+  }
+  useEffect(()=>{
+    load().then(()=>onActivityRef.current?.()); // the inbox drops its unread dot
+    const timer=setInterval(load,THREAD_POLL_MS);
+    return ()=>clearInterval(timer);
+  },[conversation.id]);
+  useEffect(()=>{
+    if(listRef.current) listRef.current.scrollTop=listRef.current.scrollHeight;
+  },[state.messages.length]);
+
+  async function send(event){
+    event.preventDefault();
+    const text=draft.trim();
+    if(!text||sending) return;
+    setSending(true);setSendError('');
+    try {
+      await sendMessage(conversation.id,text);
+      setDraft('');
+      await load();
+      onActivityRef.current?.();
+    } catch(error){
+      setSendError(actionErrorMessage(error));
+    } finally {
+      setSending(false);
+    }
+  }
+  const person=otherPerson(conversation);
+  const staff=conversation.kind===STAFF;
+  return <>
+    <div className="thread-head">
+      <span className="sample-muted">{person.role} · application {conversation.loanApplicationId.slice(0,8)}{staff&&' · not visible to the borrower'}</span>
+      <button className="text-link" onClick={()=>onOpenApplication(conversation.loanApplicationId)}>Open loan file <ChevronRight size={15}/></button>
+    </div>
+    {state.error&&<p className="auth-error" role="alert">{state.error}</p>}
+    {state.loading?<p className="sample-muted" role="status">Loading messages...</p>
+      :!state.messages.length?<p className="sample-muted">No messages yet. {staff?`Write to the ${person.role.toLowerCase()} about this application.`:'Write a reply below.'}</p>
+      :<ol className="message-list" ref={listRef} aria-live="polite">{state.messages.map(message=><li key={message.id} className={message.mine?'mine':''}>
+        <span className="bubble">{message.text}</span>
+        <small>{message.mine?'You':person.name} · {formatDateTime(message.createdAt)}</small>
+      </li>)}</ol>}
+    <form className="reply-form" onSubmit={send}>
+      <label className="visually-hidden" htmlFor={`reply-${conversation.id}`}>Message to {person.name}</label>
+      <textarea id={`reply-${conversation.id}`} rows={3} maxLength={MAX_MESSAGE_LENGTH} placeholder={`Write to ${person.name}...`} value={draft} onChange={event=>setDraft(event.target.value)} disabled={sending}/>
+      {sendError&&<p className="auth-error" role="alert">{sendError}</p>}
+      <button type="submit" className="primary" disabled={sending||!draft.trim()}><Send size={16}/>{sending?'Sending...':'Send'}</button>
+    </form>
   </>;
 }
 

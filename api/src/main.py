@@ -12,6 +12,9 @@ from src.ai_engine_client.client import AIEngineClient
 from src.ai_engine_client.dependencies import AIEngineClientDep
 from src.assessments.v1.router import router as assessments_router
 from src.audit_packs.v1.router import router as audit_packs_router
+from src.blockchain.dependencies import get_ledger_gateway
+from src.blockchain.exceptions import BlockchainError
+from src.blockchain.v1.router import router as blockchain_router
 from src.config import get_config
 from src.conversations.v1.router import router as conversations_router
 from src.firebase.connection import init_firebase
@@ -97,10 +100,22 @@ async def health(request: Request):
 async def health_dependencies(request: Request, ai_engine: AIEngineClientDep):
     logger.debug("GET health/dependencies route requested")
     ai_status = await ai_engine.status()
-    healthy = ai_status.reachable and ai_status.internal_key_accepted
+
+    try:
+        ledger = get_ledger_gateway()
+        if ledger is None:
+            blockchain, chain_ok = {"configured": False}, True
+        else:
+            chain_status = await ledger.status()
+            blockchain, chain_ok = chain_status.model_dump(), chain_status.ok
+    except BlockchainError as exc:  # e.g. deployment file missing or unreadable
+        blockchain, chain_ok = {"configured": True, "error": exc.detail}, False
+
+    healthy = ai_status.reachable and ai_status.internal_key_accepted and chain_ok
     return {
         "status": "ok" if healthy else "degraded",
         "ai_engine_client": ai_status.model_dump(),
+        "blockchain": blockchain,
     }
 
 
@@ -112,6 +127,7 @@ load_routers(
     conversations_router,
     assessments_router,
     stress_tests_router,
+    blockchain_router,
     support_tickets_router,
     reviews_router,
     audit_packs_router,

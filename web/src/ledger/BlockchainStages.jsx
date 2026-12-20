@@ -1,10 +1,11 @@
 // <BlockchainStages stages onStageClick onRetry height theme /> (ALG4-108)
-// An interactive 3D chain of glass blocks, one per stage of a loan. The 3D scene (three.js,
+// An interactive 3D plant, one node per stage of a loan. The 3D scene (three.js,
 // react-three-fiber) is loaded only when this section is about to be seen; until then, and on
 // devices without WebGL, a 2D version in CSS shows the same stages, colours and statuses.
 import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {RotateCcw, X} from 'lucide-react';
 import {STATUS_LABELS} from './stages.js';
+import {useReducedMotion} from '../reducedMotion.js';
 import './stages.css';
 
 const BlockchainScene = lazy(() => import('./BlockchainScene.jsx'));
@@ -74,7 +75,7 @@ export const STAGE_THEMES = ['forest', 'mist'];
 export function BlockchainStages({stages, onStageClick, onRetry, height = 440, label = 'Loan stages on the chain', theme = 'forest', renderDetail}) {
   const wrapper = useRef(null);
   const {inView, seen} = useInView(wrapper);
-  const reducedMotion = useMedia('(prefers-reduced-motion: reduce)');
+  const reducedMotion = useReducedMotion(); // the system setting, or "Reduce motion" in the app's Settings
   const vertical = useMedia('(max-width: 640px)');
   const [webgl] = useState(() => typeof document !== 'undefined' && hasWebGL());
   const [selected, setSelected] = useState(null);
@@ -118,7 +119,7 @@ export function BlockchainStages({stages, onStageClick, onRetry, height = 440, l
         {detail.reason && <p className="bs-detail-reason">{detail.reason}</p>}
         {detail.meta?.length > 0 && <dl>{detail.meta.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
         {renderDetail?.(detail, selected)}
-        <small>Click the block again or press Esc to go back.</small>
+        <small>Click again or press Esc to close.</small>
       </aside>}
     </div>
   </section>;

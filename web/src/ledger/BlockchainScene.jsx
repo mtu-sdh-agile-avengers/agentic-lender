@@ -1,97 +1,102 @@
-// The 3D scene of <BlockchainStages> (ALG4-108). Loaded on demand: three.js is big.
+// The 3D scene of <BlockchainStages> (ALG4-108), drawn as a growing plant. Loaded on demand:
+// three.js is big.
 //
-// Glass tiles stand in a diagonal row on a reflective floor (theme: forest or mist); glowing beams with ring
-// connectors tie them together and carry energy from one stage to the next. A failed stage
-// breaks the beam in front of it: it glitches, snaps in the middle with sparks, the block
-// shakes and cracks, and everything after it goes dark. When the stage recovers, it all
-// reassembles.
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+// A stem grows out of the soil, and each stage is a node on it: a seed pod carrying the stage's
+// icon, held by two leaves. When a stage is reached, the stem grows on from the tip of the last
+// node and the new node sprouts there: the pod swells and its leaves unfurl. The plant sways a
+// little in the breeze. A stage in progress is a pulsing bud; the last stage blossoms when the
+// loan is funded. A failed stage wilts: the stem to it snaps, its leaves droop and brown, and the
+// growth after it dries out. When the stage recovers, it all greens up again.
+//
+// Performance (aim: 60 fps on mid-range hardware): standard materials (no glass transmission, no
+// reflections), stems grown by draw range instead of new geometry, one instanced mesh for all the
+// small stem leaves and one for the pollen, lighter geometry on phones, and a performance monitor
+// that lowers the resolution and drops the bloom pass when frames slow down.
+// Reduced motion: no sway, pollen or growth; every stage is shown in its final state at once.
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {Canvas, useFrame, useThree} from '@react-three/fiber';
-import {Environment, Html, Lightformer, Line, MeshReflectorMaterial, RoundedBox} from '@react-three/drei';
-import {Bloom, ChromaticAberration, EffectComposer, Vignette} from '@react-three/postprocessing';
+import {Html, Line, PerformanceMonitor} from '@react-three/drei';
+import {Bloom, EffectComposer, Vignette} from '@react-three/postprocessing';
 import {RotateCcw} from 'lucide-react';
 import {STATUS_LABELS} from './stages.js';
 
 // ---------------------------------------------------------------------------
-// Look
+// Look: greens, with the brand's warm accent for buds and blossoms.
+// "forest": deep brand green at night, glowing. "mist": the site's light surfaces.
+// Keep the status colours in sync with the --bs-* variables in stages.css.
 // ---------------------------------------------------------------------------
-// Two looks: "forest" (deep brand green, glowing) and "mist" (the site's light green surfaces).
 const THEMES = {
-  // deep brand green (#234b35 family) instead of black, so the glow still reads
   forest: {
-    bg: '#12301f', floor: '#143724', mirror: 0.5, mix: 10, metal: 0.45, ambient: 0.4, glass: '#e8fbf1',
-    glow: 1, bloom: 0.75, vignette: 0.45, key: '#3cc8f2', additive: true, tint: 1, attDist: 1.4, roughness: 0.12,
-    success: '#3cf2a0', processing: '#3cc8f2', pending: '#6f9a84', failed: '#ff4d6a', dead: '#2f4d3d', spark: '#ffb27a',
+    bg: '#10291b', ground: '#173a26', soil: '#4a3424', soilDark: '#35251a', pot: '#b96f4a',
+    stem: '#6aaa5f', stemDry: '#7a6f4e', ghost: '#7fae90',
+    success: '#62d68f', processing: '#f2a65e', pending: '#8fb09c', failed: '#f07a68', dead: '#8a7f5c',
+    leaf: '#4fae6a', leafYoung: '#9be39a', pod: '#e8f6ea', petal: '#ed8750', petalCore: '#ffd27a', pollen: '#ffe9a8',
+    ambient: 0.75, sky: '#d2f2dd', groundLight: '#24472f', hemi: 0.9, sun: 1.5, sunColor: '#ffe6c4',
+    emissive: 0.55, iconGlow: 1.6, bloom: 0.6, vignette: 0.42, additive: true,
   },
-  // the site's own light surfaces and colours (aero.css: --forest, --sage, --danger, --accent)
   mist: {
-    bg: '#e6f3ec', floor: '#dcede3', mirror: 0, mix: 0, metal: 0.05, ambient: 1.15, glass: '#ffffff',
-    glow: 0.95, bloom: 0.25, vignette: 0.12, key: '#9fdcc8', additive: false, tint: 0.16, attDist: 6, roughness: 0.32,
-    success: '#258444', processing: '#239fc0', pending: '#93ad9f', failed: '#cc4962', dead: '#c3d3ca', spark: '#ed8750',
+    bg: '#e6f3ec', ground: '#d3e8da', soil: '#8b6a4c', soilDark: '#73563d', pot: '#b96f4a',
+    stem: '#3f8547', stemDry: '#a39a7c', ghost: '#9db8a6',
+    success: '#2b7f46', processing: '#b0592a', pending: '#7d988a', failed: '#b9473c', dead: '#a8a088',
+    leaf: '#3e9a5c', leafYoung: '#7cc98e', pod: '#ffffff', petal: '#ed8750', petalCore: '#f4b942', pollen: '#f4c45a',
+    ambient: 1.0, sky: '#ffffff', groundLight: '#cfe3d6', hemi: 0.55, sun: 1.0, sunColor: '#fff3e0',
+    emissive: 0.12, iconGlow: 0.8, bloom: 0.18, vignette: 0.12, additive: false,
   },
 };
+
+const COLOR_KEYS = ['ground', 'soil', 'soilDark', 'pot', 'stem', 'stemDry', 'ghost', 'success', 'processing', 'pending',
+  'failed', 'dead', 'leaf', 'leafYoung', 'pod', 'petal', 'petalCore', 'pollen'];
 
 function makePalette(name) {
   const theme = THEMES[name] ? name : 'forest';
   const raw = THEMES[theme];
-  const color = (hex) => new THREE.Color(hex);
-  return {
-    ...raw, name: theme,
-    success: color(raw.success), processing: color(raw.processing), pending: color(raw.pending),
-    failed: color(raw.failed), dead: color(raw.dead), spark: color(raw.spark),
-  };
+  const pal = {...raw, name: theme};
+  for (const key of COLOR_KEYS) pal[key] = new THREE.Color(raw[key]);
+  return pal;
 }
 
-// Our own clock. react-three-fiber resets its clock to 0 whenever rendering pauses and resumes
-// (the scene pauses while it is off screen), which would put every stored time in the "future".
+// Our own clock: react-three-fiber resets its clock whenever rendering pauses (off screen).
 const now = () => performance.now() / 1000;
 const MAX_DELTA = 0.05;
-const WHITE = new THREE.Color('#ffffff');
-const TILE = 1.5;
-const DEPTH = 0.34;
-const RADIUS = 0.16;
+
+const POD = 0.55; // seed pod radius
+const STEM_DROP = 0.75; // the stem runs this far below each pod
+const NODE_SIZE = 1.8; // footprint of a node (pod and leaves), for framing
 const SPACING = 2.85;
 const V_SPACING = 2.7;
-const ROW_TURN = 0.42; // the row recedes to the right
-const FLOOR_Y = -TILE / 2 - 0.55;
+const ROW_TURN = 0.3; // the row recedes to the right
+const SOIL_GAP = 1.5; // the soil sits this far before the first node
+const FLOOR_Y = -1.3;
 
 // timings (seconds)
-const APPEAR_STAGGER = 0.15;
-const APPEAR_TIME = 0.75;
-const FLICKER = 0.6; // the beam glitches before it snaps
-const SNAP_TIME = 1.1; // halves fly apart and fade
-const HEAL_TIME = 0.7;
+const GROW_TIME = 0.8; // a stem segment growing to the next node
+const SPROUT_TIME = 0.65; // a node swelling and unfurling
+const SHRINK_TIME = 0.45; // stepping back
+const WILT_TIME = 0.9;
+const DRY_TIME = 0.7;
+const BLOOM_TIME = 1.2;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const easeOutCubic = (t) => 1 - (1 - t) ** 3;
-const easeOutBack = (t) => { const c = 1.6; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
+const easeInOutCubic = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+const easeOutBack = (t) => { const c = 1.5; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
 const UP = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
+// pseudo-random but stable per index
+const rand = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
-function roundedRect(size, r, steps = 6) {
-  const h = size / 2;
-  const pts = [];
-  const corners = [[h - r, h - r, 0], [-h + r, h - r, Math.PI / 2], [-h + r, -h + r, Math.PI], [h - r, -h + r, Math.PI * 1.5]];
-  for (const [cx, cy, a0] of corners) {
-    for (let s = 0; s <= steps; s++) {
-      const a = a0 + (s / steps) * (Math.PI / 2);
-      pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a), 0]);
-    }
-  }
-  pts.push(pts[0]);
-  return pts;
-}
+const reachedStatus = (status) => status === 'success' || status === 'processing' || status === 'failed';
 
-const circle = (r, n = 40, cx = 0, cy = 0) => Array.from({length: n + 1}, (_, i) => {
+// ---------------------------------------------------------------------------
+// Shapes
+// ---------------------------------------------------------------------------
+const circle = (r, n = 40) => Array.from({length: n + 1}, (_, i) => {
   const a = (i / n) * Math.PI * 2;
-  return [cx + r * Math.cos(a), cy + r * Math.sin(a), 0];
+  return [r * Math.cos(a), r * Math.sin(a), 0];
 });
 
-/** Engraved icons, as polylines in the tile's plane (about 0.6 units across). */
+/** Engraved icons, as polylines in the pod's face (about 0.5 units across). */
 const ICONS = {
   document: [
     [[-0.18, 0.25, 0], [0.08, 0.25, 0], [0.18, 0.15, 0], [0.18, -0.25, 0], [-0.18, -0.25, 0], [-0.18, 0.25, 0]],
@@ -101,252 +106,324 @@ const ICONS = {
   chip: [
     [[-0.17, -0.17, 0], [0.17, -0.17, 0], [0.17, 0.17, 0], [-0.17, 0.17, 0], [-0.17, -0.17, 0]],
     [[-0.08, -0.08, 0], [0.08, -0.08, 0], [0.08, 0.08, 0], [-0.08, 0.08, 0], [-0.08, -0.08, 0]],
-    ...[-0.1, 0, 0.1].flatMap((o) => [
-      [[o, 0.17, 0], [o, 0.25, 0]], [[o, -0.17, 0], [o, -0.25, 0]],
-      [[0.17, o, 0], [0.25, o, 0]], [[-0.17, o, 0], [-0.25, o, 0]],
-    ]),
   ],
   shield: [
     [[0, 0.27, 0], [0.21, 0.19, 0], [0.19, -0.04, 0], [0, -0.27, 0], [-0.19, -0.04, 0], [-0.21, 0.19, 0], [0, 0.27, 0]],
     [[-0.09, 0.0, 0], [-0.02, -0.08, 0], [0.11, 0.08, 0]],
   ],
-  coin: [circle(0.25), circle(0.18), [[0.08, 0.1, 0], [-0.02, 0.1, 0], [-0.08, 0.04, 0], [-0.08, -0.04, 0], [-0.02, -0.1, 0], [0.08, -0.1, 0]], [[-0.13, 0.02, 0], [0.04, 0.02, 0]], [[-0.13, -0.03, 0], [0.04, -0.03, 0]]],
-  hex: [circle(0.25, 6), circle(0.15, 6)],
+  coin: [circle(0.25), [[0.08, 0.1, 0], [-0.02, 0.1, 0], [-0.08, 0.04, 0], [-0.08, -0.04, 0], [-0.02, -0.1, 0], [0.08, -0.1, 0]], [[-0.13, 0.0, 0], [0.04, 0.0, 0]]],
+  hex: [circle(0.25, 6)],
 };
 
-/** Circuit traces running from the icon to the edges, brightest first in from the centre. */
-const TRACES = Array.from({length: 10}, (_, k) => {
-  const a = (k / 10) * Math.PI * 2 + 0.3;
-  const r0 = 0.33;
-  const r1 = 0.47 + (k % 3) * 0.04;
-  const x0 = r0 * Math.cos(a), y0 = r0 * Math.sin(a);
-  const x1 = r1 * Math.cos(a), y1 = r1 * Math.sin(a);
-  const horizontal = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a));
-  const edge = 0.64;
-  const end = horizontal ? [Math.sign(x1) * edge, y1, 0] : [x1, Math.sign(y1) * edge, 0];
-  return [[x0, y0, 0], [x1, y1, 0], end];
-}).sort((a, b) => Math.hypot(...a[0]) - Math.hypot(...b[0]));
+/** A leaf in the XY plane: base at the origin, tip up +Y, cupped along its width. */
+function leafGeometry(length, width, cup = 0.9) {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.bezierCurveTo(width * 0.9, length * 0.18, width * 0.75, length * 0.72, 0, length);
+  shape.bezierCurveTo(-width * 0.75, length * 0.72, -width * 0.9, length * 0.18, 0, 0);
+  const geometry = new THREE.ShapeGeometry(shape, 10);
+  const position = geometry.attributes.position;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i);
+    const y = position.getY(i) / length;
+    position.setZ(i, x * x * cup - y * y * 0.12); // cup across, curl the tip back a little
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
 
-const CRACKS = [
-  [[0.12, 0.08, 0], [0.3, 0.22, 0], [0.38, 0.45, 0], [0.55, 0.62, 0]],
-  [[0.12, 0.08, 0], [0.02, 0.3, 0], [-0.12, 0.42, 0], [-0.2, 0.66, 0]],
-  [[0.12, 0.08, 0], [-0.15, 0.02, 0], [-0.4, -0.08, 0], [-0.68, -0.05, 0]],
-  [[0.12, 0.08, 0], [0.2, -0.2, 0], [0.12, -0.45, 0], [0.22, -0.68, 0]],
-  [[0.12, 0.08, 0], [0.42, -0.04, 0], [0.68, -0.18, 0]],
-];
-
+/** Positions of the nodes: a gently rising and falling vine, shifted to leave room for the soil. */
 function layout(n, vertical) {
   return Array.from({length: n}, (_, i) => (vertical
-    ? new THREE.Vector3(i % 2 ? 0.28 : -0.28, -(i - (n - 1) / 2) * V_SPACING, 0)
-    : new THREE.Vector3((i - (n - 1) / 2) * SPACING, 0, 0)));
+    ? new THREE.Vector3(i % 2 ? 0.32 : -0.32, -(i - (n - 1) / 2) * V_SPACING - 0.7, 0)
+    : new THREE.Vector3((i - (n - 1) / 2) * SPACING + SOIL_GAP * 0.42, i % 2 ? 0.18 : -0.05, 0)));
 }
 
-// pseudo-random but stable per index
-const rand = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const attachPoint = (p) => new THREE.Vector3(p.x, p.y - STEM_DROP, p.z);
 
-// ---------------------------------------------------------------------------
-// Shared timeline: when each stage changed status, and what it was before
-// ---------------------------------------------------------------------------
-function useTimeline(stages, active) {
-  const tl = useRef(null);
-  if (!tl.current || tl.current.items.length !== stages.length) {
-    tl.current = {appearAt: null, items: stages.map((s) => ({status: s.status, prev: s.status, at: null}))};
-  }
-  useEffect(() => {
-    const t = now();
-    stages.forEach((stage, i) => {
-      const item = tl.current.items[i];
-      if (item.status !== stage.status) tl.current.items[i] = {status: stage.status, prev: item.status, at: t};
-    });
-  }, [stages]);
-  useEffect(() => {
-    if (active && tl.current.appearAt === null) {
-      const start = now() + 0.1;
-      tl.current.appearAt = start;
-      // a stage that is already failed breaks during the intro, once the blocks are up
-      const after = start + stages.length * APPEAR_STAGGER + APPEAR_TIME + 0.2;
-      tl.current.items.forEach((item) => { if (item.at === null) item.at = item.status === 'failed' ? after : -100; });
+/** Where the stem starts: the soil on the floor, or a hanging planter above the first node on phones. */
+function rootPoint(positions, vertical) {
+  const first = positions[0];
+  return vertical ? new THREE.Vector3(first.x + 0.32, first.y + 1.95, 0) : new THREE.Vector3(first.x - SOIL_GAP, FLOOR_Y + 0.12, 0);
+}
+
+/** One stem segment per node: from the soil (or the node before) to just under this node's pod. */
+function stemCurves(positions, root, vertical) {
+  return positions.map((p, k) => {
+    const start = k === 0 ? root.clone() : attachPoint(positions[k - 1]);
+    const end = attachPoint(p);
+    const chord = end.clone().sub(start);
+    const length = chord.length();
+    const dir = chord.normalize();
+    const arch = vertical
+      ? new THREE.Vector3((k % 2 ? -1 : 1) * 0.55, 0, 0.12)
+      : new THREE.Vector3(0, 0.42 + 0.08 * (k % 2), k % 2 ? -0.18 : 0.18);
+    if (k === 0) arch.set(vertical ? 0.9 : 0, vertical ? 0.7 : 0.95, 0.1); // rises out of the soil, or spills over the pot's rim
+    return new THREE.CubicBezierCurve3(start, start.clone().addScaledVector(dir, length * 0.3).add(arch),
+      end.clone().addScaledVector(dir, -length * 0.3).add(arch), end);
+  });
+}
+
+/** A tube along the curve that tapers from its start to its end. */
+function stemGeometry(curve, radius, tubular, radial) {
+  const geometry = new THREE.TubeGeometry(curve, tubular, radius, radial, false);
+  const position = geometry.attributes.position;
+  const centre = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  for (let j = 0; j <= tubular; j++) {
+    curve.getPointAt(j / tubular, centre);
+    const scale = THREE.MathUtils.lerp(1, 0.8, j / tubular);
+    for (let r = 0; r <= radial; r++) {
+      const index = j * (radial + 1) + r;
+      v.fromBufferAttribute(position, index).sub(centre).multiplyScalar(scale).add(centre);
+      position.setXYZ(index, v.x, v.y, v.z);
     }
-  }, [active, stages.length]);
-  return tl;
-}
-
-function failure(tl) {
-  const index = tl.items.findIndex((item) => item.status === 'failed');
-  return index < 0 ? {index: -1, at: 0} : {index, at: tl.items[index].at ?? 0};
+  }
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 // ---------------------------------------------------------------------------
-// A glass block
+// Growth: each frame, every stage moves a little towards where it should be. A stage only grows
+// once the node before it has sprouted, so new growth always comes from the tip of the stem; it
+// only shrinks back once the stage after it has gone. A stage that failed first grows, then wilts;
+// the stages after it dry out one after another.
 // ---------------------------------------------------------------------------
-function GlowLine({points, lineRef, width = 1.5}) {
+function createPlant(n) {
+  const zeros = () => new Array(n).fill(0);
+  return {grow: zeros(), sprout: zeros(), open: zeros(), wilt: zeros(), dry: zeros(), bloom: zeros(), kept: new Array(n).fill(false)};
+}
+
+function stepPlant(plant, stages, appearAt, t, delta, reduced) {
+  const n = stages.length;
+  const started = appearAt !== null && t >= appearAt;
+  const failIndex = stages.findIndex((stage) => stage.status === 'failed');
+  const move = (value, target, up, down) => (target > value ? Math.min(target, value + up) : Math.max(target, value - down));
+
+  for (let i = 0; i < n; i++) {
+    const status = stages[i].status;
+    const dead = failIndex >= 0 && i > failIndex;
+    // growth that already happened stays (dried out) behind a failure; stepping back removes it
+    if (!dead && !reachedStatus(status)) plant.kept[i] = false;
+    const grown = started && (reachedStatus(status) || (dead && plant.kept[i]));
+    const target = {
+      grow: grown ? 1 : 0,
+      open: status === 'processing' ? 0.55 : grown ? 1 : 0.15,
+      wilt: status === 'failed' ? 1 : 0,
+      dry: dead ? 1 : 0,
+      bloom: i === n - 1 && status === 'success' ? 1 : 0,
+    };
+    if (reduced) {
+      plant.grow[i] = target.grow;
+      plant.sprout[i] = target.grow;
+      plant.open[i] = target.open;
+      plant.wilt[i] = target.wilt;
+      plant.dry[i] = target.dry;
+      plant.bloom[i] = target.bloom;
+    } else {
+      const tipReady = i === 0 || plant.sprout[i - 1] >= 0.6;
+      const nextGone = i === n - 1 || plant.grow[i + 1] <= 0;
+      if (target.grow > plant.grow[i] && tipReady) plant.grow[i] = move(plant.grow[i], 1, delta / GROW_TIME, 0);
+      else if (target.grow < plant.grow[i] && nextGone) plant.grow[i] = move(plant.grow[i], 0, 0, delta / SHRINK_TIME);
+      const sproutTarget = plant.grow[i] >= 0.85 ? target.grow : 0;
+      plant.sprout[i] = move(plant.sprout[i], sproutTarget, delta / SPROUT_TIME, delta / SHRINK_TIME);
+      plant.open[i] = THREE.MathUtils.damp(plant.open[i], target.open, 3, delta);
+      const canWilt = plant.sprout[i] >= 0.99;
+      plant.wilt[i] = move(plant.wilt[i], canWilt ? target.wilt : 0, delta / WILT_TIME, delta / (WILT_TIME * 0.8));
+      const canDry = failIndex >= 0 && plant.wilt[failIndex] >= 0.6 && (i === failIndex + 1 || plant.dry[i - 1] >= 0.5);
+      plant.dry[i] = move(plant.dry[i], canDry ? target.dry : 0, delta / DRY_TIME, delta / DRY_TIME);
+      plant.bloom[i] = move(plant.bloom[i], plant.sprout[i] >= 0.99 ? target.bloom : 0, delta / BLOOM_TIME, delta / 0.5);
+    }
+    if (plant.grow[i] >= 1) plant.kept[i] = true;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// A stem segment, the dashed path it will take, and the bud at its growing tip
+// ---------------------------------------------------------------------------
+function Stem({k, curve, geometry, radius, plant, pal, radial, reduced}) {
+  const material = useRef();
+  const tip = useRef();
+  const ghost = useRef();
+  const mesh = useRef();
+  const ghostPoints = useMemo(() => curve.getPoints(40).map((p) => [p.x, p.y, p.z]), [curve]);
+  const tubular = geometry.parameters.tubularSegments;
+  const point = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame(() => {
+    const grow = easeInOutCubic(plant.grow[k]);
+    const wilt = easeOutCubic(plant.wilt[k]);
+    const dry = plant.dry[k];
+    // a failed stage snaps its stem: it falls back to about half its length
+    const reach = grow * (1 - 0.45 * wilt);
+    geometry.setDrawRange(0, Math.floor(reach * tubular) * radial * 6);
+    mesh.current.visible = reach > 0.001;
+    material.current.color.copy(pal.stem).lerp(pal.failed, wilt * 0.65).lerp(pal.stemDry, dry);
+
+    // the green bud at the growing tip; a dark broken end once it snaps
+    const growing = plant.grow[k] > 0.01 && plant.grow[k] < 0.995 && !reduced;
+    const snapped = wilt > 0.3;
+    tip.current.visible = (growing || snapped) && reach > 0.02;
+    if (tip.current.visible) {
+      curve.getPointAt(Math.min(reach, 1), point);
+      tip.current.position.copy(point);
+      tip.current.scale.setScalar(radius * (snapped ? 1.1 : 1.6));
+      tip.current.material.color.copy(snapped ? pal.soilDark : pal.leafYoung);
+    }
+
+    // the dashed path fades as the stem grows along it
+    const m = ghost.current?.material;
+    if (m) {
+      m.opacity = 0.45 * (1 - grow) * (1 - dry * 0.3);
+      m.color.copy(dry > 0 ? pal.stemDry : pal.ghost);
+      ghost.current.visible = m.opacity > 0.01;
+    }
+  });
+
+  return <group>
+    <mesh ref={mesh} geometry={geometry}>
+      <meshStandardMaterial ref={material} roughness={0.75} metalness={0}/>
+    </mesh>
+    <mesh ref={tip} visible={false}>
+      <sphereGeometry args={[1, 12, 10]}/>
+      <meshStandardMaterial roughness={0.6}/>
+    </mesh>
+    <Line ref={ghost} points={ghostPoints} lineWidth={1.2} dashed dashSize={0.12} gapSize={0.1} transparent depthWrite={false}/>
+  </group>;
+}
+
+// ---------------------------------------------------------------------------
+// A node: seed pod with the stage's icon, two leaves, and (on the last stage) a blossom
+// ---------------------------------------------------------------------------
+const PETALS = 7;
+
+function GlowLine({points, lineRef, width = 1.6}) {
   return <Line ref={lineRef} points={points} lineWidth={width} transparent toneMapped={false} color="#ffffff"/>;
 }
 
-function Block({i, n, stage, position, prevDir, nextDir, tl, pal, reduced, vertical, hovered, selected, setHovered, onSelect, onRetry}) {
-  const group = useRef();
-  const tilt = useRef();
-  const glass = useRef();
-  const outlineFront = useRef();
-  const outlineBack = useRef();
+function Node({i, n, stage, position, plant, pal, shapes, reduced, vertical, hovered, selected, setHovered, onSelect, onRetry}) {
+  const group = useRef(); // position (and sag); the labels live here, never scaled or tilted
+  const foot = useRef(); // the node tips over from its foot on the stem when it wilts
+  const visual = useRef(); // scales around the foot of the node, so it stays on the stem tip
+  const petiole = useRef();
+  const leaves = [useRef(), useRef()];
+  const petals = useRef([]);
   const iconRefs = useRef([]);
-  const traceRefs = useRef([]);
-  const crackRefs = useRef([]);
-  const rings = useRef([]);
-  const pointer = useRef({x: 0, y: 0});
-  const lift = useRef(0);
-  const color = useMemo(() => new THREE.Color(), []);
+  const hover = useRef(0);
+  const statusColor = useMemo(() => new THREE.Color(), []);
   const glow = useMemo(() => new THREE.Color(), []);
-  const frame = useMemo(() => roundedRect(TILE - 0.05, RADIUS - 0.02), []);
+  // one material per part, shared by both leaves and all petals
+  const podMaterial = useMemo(() => new THREE.MeshStandardMaterial({roughness: 0.38, metalness: 0, transparent: true}), []);
+  const leafMaterial = useMemo(() => new THREE.MeshStandardMaterial({roughness: 0.6, side: THREE.DoubleSide, transparent: true}), []);
+  const petalMaterial = useMemo(() => new THREE.MeshStandardMaterial({roughness: 0.55, side: THREE.DoubleSide}), []);
+  const stalkMaterial = useMemo(() => new THREE.MeshStandardMaterial({roughness: 0.75}), []);
+  useEffect(() => () => { [podMaterial, leafMaterial, petalMaterial, stalkMaterial].forEach((m) => m.dispose()); }, [podMaterial, leafMaterial, petalMaterial, stalkMaterial]);
   const icon = ICONS[stage.icon] || ICONS.hex;
-
-  const ringPlacements = useMemo(() => [prevDir && prevDir.clone().negate(), nextDir].filter(Boolean).map((dir) => ({
-    position: dir.clone().multiplyScalar(TILE / 2 + 0.03),
-    quaternion: new THREE.Quaternion().setFromUnitVectors(Z, dir),
-  })), [prevDir, nextDir]);
+  const last = i === n - 1;
+  const labelAbove = !vertical && i % 2 === 1; // alternate, so neighbouring labels never overlap
+  const labelY = labelAbove ? POD + 0.62 : -STEM_DROP - 0.72;
 
   useFrame((_, rawDelta) => {
     const t = now();
     const delta = Math.min(rawDelta, MAX_DELTA);
-    const state = tl.current;
-    const item = state.items[i];
-    const since = item.at === null ? 0 : Math.max(0, t - item.at);
-    const fail = failure(state);
-    const dead = fail.index >= 0 && i > fail.index;
-    const deadT = dead ? (reduced ? 1 : clamp01((t - (fail.at + FLICKER + 0.5 + (i - fail.index) * 0.2)) / 0.5)) : 0;
+    const status = stage.status;
+    const sprout = plant.sprout[i];
+    const open = plant.open[i];
+    const wilt = easeOutCubic(plant.wilt[i]);
+    const dry = plant.dry[i];
+    const bloom = plant.bloom[i];
+    const grown = plant.grow[i] > 0;
+    hover.current = THREE.MathUtils.damp(hover.current, hovered ? 1 : 0, 8, delta);
 
-    // appear: rise with a little overshoot, one after another
-    const appearT = state.appearAt === null ? 0 : reduced ? 1 : clamp01((t - state.appearAt - i * APPEAR_STAGGER) / APPEAR_TIME);
-    const rise = reduced ? appearT : easeOutBack(appearT);
+    // dormant seed (not reached yet) -> swelling pod
+    const swell = reduced ? sprout : easeOutBack(clamp01(sprout));
+    let scale = THREE.MathUtils.lerp(0.42, 1, clamp01(swell)) + Math.max(0, swell - 1) * 0.5;
+    if (status === 'processing' && !reduced && sprout > 0.9) scale *= 0.94 + 0.05 * Math.sin(t * 2.6); // a bud, breathing
+    scale *= 1 + 0.07 * hover.current;
+    visual.current.scale.setScalar(scale);
+    // a wilting node sags and tips over from its foot (the labels only sag with it, they never tilt)
+    group.current.position.set(position.x, position.y - 0.28 * wilt - 0.08 * dry, position.z);
+    foot.current.rotation.z = -0.32 * wilt - 0.1 * dry;
+    stalkMaterial.color.copy(pal.stem).lerp(pal.failed, wilt * 0.65).lerp(pal.stemDry, dry);
 
-    // colour and glow by status
-    let intensity = 1.6 * pal.glow;
-    if (item.status === 'success') {
-      color.copy(pal.success);
-      if (item.prev !== 'success' && since < 0.9 && !reduced) intensity += 1.1 * (1 - since / 0.9); // short flash
-    } else if (item.status === 'processing') {
-      color.copy(pal.processing);
-      intensity += reduced ? 0.2 : 0.3 * (0.5 + 0.5 * Math.sin(t * 2));
-    } else if (item.status === 'failed') {
-      color.copy(pal.failed);
-      intensity += reduced ? 0.4 : (since > FLICKER ? 0.45 * (0.5 + 0.5 * Math.sin(t * 3.5)) : 0);
-    } else {
-      color.copy(pal.pending);
-      intensity = 0.9 * pal.glow;
-    }
-    if (!reduced) intensity *= 0.97 + 0.03 * Math.sin(t * 1.2 + i); // breathing, barely
-    if (deadT > 0) { color.lerp(pal.dead, deadT); intensity *= 1 - 0.75 * deadT; }
-    if (hovered) intensity *= 1.3;
-    if (!pal.additive) intensity = Math.max(intensity, 1); // on a light scene, dim means paler, not darker
+    // colour by status
+    if (status === 'success') statusColor.copy(pal.success);
+    else if (status === 'processing') statusColor.copy(pal.processing);
+    else if (status === 'failed') statusColor.copy(pal.success).lerp(pal.failed, wilt);
+    else statusColor.copy(pal.pending);
+    if (dry > 0) statusColor.lerp(pal.dead, dry);
+    const ghostly = grown ? 1 : 0.5; // a seed that has not sprouted is half see-through
+    podMaterial.color.copy(pal.pod).lerp(statusColor, status === 'pending' && !dry ? 0.45 : 0.3).lerp(pal.petalCore, 0.55 * bloom);
+    podMaterial.emissive.copy(statusColor);
+    let pulse = 1;
+    if (status === 'processing' && !reduced) pulse = 0.7 + 0.3 * Math.sin(t * 2.6);
+    podMaterial.emissiveIntensity = pal.emissive * pulse * (1 - 0.85 * dry) * (status === 'pending' ? 0.3 : 1) * (1 + 0.6 * hover.current);
+    podMaterial.opacity = ghostly;
+    glow.copy(statusColor).multiplyScalar(pal.additive ? pal.iconGlow * pulse * (1 - 0.6 * dry) : 0.75);
+    iconRefs.current.forEach((line) => { if (line) { line.material.color.copy(glow); line.material.opacity = ghostly * (0.35 + 0.65 * clamp01(sprout)); } });
+    petiole.current.visible = grown && sprout > 0.05;
 
-    // position: levitate, hover lift, failure shake and settle, success bounce
-    let y = (1 - rise) * -1.9;
-    let x = 0;
-    let rotZ = 0;
-    let scale = 1;
-    if (!reduced) y += Math.sin(t * 1.1 + i * 1.7) * 0.05;
-    lift.current = THREE.MathUtils.damp(lift.current, hovered ? 0.2 : 0, 8, delta);
-    y += lift.current;
-    if (item.status === 'failed') {
-      const shakeT = since - FLICKER;
-      if (!reduced && shakeT > 0 && shakeT < 0.7) x += (rand(Math.floor(t * 60)) - 0.5) * 0.16 * (1 - shakeT / 0.7);
-      const settle = reduced ? 1 : easeOutCubic(clamp01((since - FLICKER - 0.3) / 0.6));
-      y -= 0.14 * settle;
-      rotZ = 0.1 * settle;
-    } else if (item.prev === 'failed' && since < HEAL_TIME) {
-      const back = 1 - easeOutCubic(clamp01(since / HEAL_TIME));
-      y -= 0.14 * back;
-      rotZ = 0.1 * back;
-    }
-    if (item.status === 'success' && item.prev !== 'success' && since < 0.6 && !reduced) {
-      scale = 1 + 0.025 * Math.sin(Math.PI * (since / 0.6));
-    }
-    group.current.position.set(position.x + x, position.y + y, position.z);
-    group.current.scale.setScalar(scale);
-    const targetX = hovered && !reduced ? -pointer.current.y * 0.35 : 0;
-    const targetY = hovered && !reduced ? pointer.current.x * 0.35 : 0;
-    tilt.current.rotation.x = THREE.MathUtils.damp(tilt.current.rotation.x, targetX, 8, delta);
-    tilt.current.rotation.y = THREE.MathUtils.damp(tilt.current.rotation.y, targetY, 8, delta);
-    tilt.current.rotation.z = rotZ;
-
-    // materials
-    const opacity = appearT;
-    glow.copy(color).multiplyScalar(intensity);
-    glass.current.opacity = 0.18 + 0.82 * opacity;
-    glass.current.attenuationColor.copy(color).lerp(WHITE, 1 - pal.tint);
-    glass.current.emissive.copy(color);
-    glass.current.emissiveIntensity = (item.status === 'pending' || deadT > 0.5 ? 0.02 : 0.08) * pal.tint;
-    for (const ref of [outlineFront, outlineBack]) {
-      const m = ref.current?.material;
-      if (m) { m.color.copy(glow); m.opacity = opacity * (ref === outlineBack ? 0.5 : 1); }
-    }
-    iconRefs.current.forEach((line) => { if (line) { line.material.color.copy(glow); line.material.opacity = opacity; } });
-
-    // circuit traces light up from the centre while processing
-    const total = TRACES.length;
-    traceRefs.current.forEach((line, k) => {
-      if (!line) return;
-      let level;
-      if (item.status === 'processing') level = reduced ? 0.8 : clamp01((since * 0.9 + (t % 2.4 > 1.6 ? 0 : 0) - k / total) * 3);
-      else if (item.status === 'success') level = 0.85;
-      else if (item.status === 'failed') level = reduced ? 0.5 : 0.25 + 0.6 * rand(Math.floor(t * 14) + k);
-      else level = 0.12;
-      if (item.status === 'processing' && !reduced && since > 1.2) level = 0.65 + 0.2 * Math.sin(t * 1.8 - k * 0.5);
-      line.material.color.copy(color).multiplyScalar(0.6 + intensity * 0.5 * level);
-      line.material.opacity = opacity * level * (1 - deadT * 0.8);
+    // leaves: folded up while dormant, unfurling as the node sprouts; droop when wilting or dry
+    leafMaterial.color.copy(status === 'processing' ? pal.leafYoung : status === 'pending' && !grown ? pal.pending : pal.leaf)
+      .lerp(pal.failed, wilt * 0.75).lerp(pal.dead, dry);
+    leafMaterial.opacity = ghostly;
+    const flutter = reduced ? 0 : Math.sin(t * 1.6 + i * 1.3) * 0.06 * (1 - wilt);
+    leaves.forEach((leaf, side) => {
+      const s = side === 0 ? 1 : -1;
+      const spread = 0.3 + 0.85 * open * clamp01(sprout);
+      const droop = 1.45 * wilt + 0.85 * dry;
+      leaf.current.rotation.set(-0.45 + 0.25 * hover.current, s * 0.25, s * (spread + droop) + flutter * s);
+      leaf.current.scale.setScalar(Math.max(0.0001, (0.35 + 0.65 * clamp01(sprout)) * (grown ? 1 : 0.6)));
     });
 
-    // cracks spread across the glass after the snap, and close up on recovery
-    let crack = 0;
-    if (item.status === 'failed') crack = reduced ? 1 : clamp01((since - FLICKER - 0.1) / 0.35);
-    else if (item.prev === 'failed') crack = 1 - clamp01(since / HEAL_TIME);
-    crackRefs.current.forEach((line, k) => {
-      if (!line) return;
-      const reach = clamp01(crack * 1.4 - k * 0.08);
-      line.material.opacity = reach;
-      line.material.color.copy(pal.failed).multiplyScalar(2.2 * pal.glow);
-    });
-
-    // connectors spin while the stage is being worked on
-    rings.current.forEach((ring) => {
-      if (!ring) return;
-      ring.material.color.copy(glow);
-      ring.material.opacity = opacity;
-      if (!reduced && item.status === 'processing') ring.rotation.z += delta * 2.4;
-    });
+    // the blossom: petals open behind the pod when the loan is funded
+    if (last) {
+      const b = reduced ? bloom : easeOutBack(clamp01(bloom));
+      petals.current.forEach((petal, k) => {
+        if (!petal) return;
+        const a = (k / PETALS) * Math.PI * 2 + (reduced ? 0 : 0.15 * (1 - clamp01(b)));
+        petal.rotation.set(0, 0, a);
+        petal.scale.setScalar(Math.max(0.0001, b));
+        petal.visible = b > 0.01;
+      });
+      petalMaterial.color.copy(pal.petal).lerp(pal.dead, dry);
+    }
   });
 
-  const onMove = (e) => {
-    const local = e.object.worldToLocal(e.point.clone());
-    pointer.current = {x: local.x / (TILE / 2), y: local.y / (TILE / 2)};
-  };
-
   return <group ref={group} position={position}>
-    <group ref={tilt}>
-      <RoundedBox args={[TILE, TILE, DEPTH]} radius={RADIUS} smoothness={4}
-        onPointerOver={(e) => { e.stopPropagation(); setHovered(i); document.body.style.cursor = 'pointer'; }}
-        onPointerOut={() => { setHovered(null); document.body.style.cursor = ''; }}
-        onPointerMove={onMove}
-        onClick={(e) => { e.stopPropagation(); onSelect(i); }}>
-        <meshPhysicalMaterial ref={glass} transparent transmission={1} thickness={0.9} roughness={pal.roughness} ior={1.45}
-          iridescence={0.6} iridescenceIOR={1.25} clearcoat={1} clearcoatRoughness={0.1} color={pal.glass}
-          attenuationDistance={pal.attDist} envMapIntensity={1.2} emissiveIntensity={0.08}/>
-      </RoundedBox>
-      <group position={[0, 0, DEPTH / 2 + 0.004]}>
-        <GlowLine points={frame} lineRef={outlineFront} width={1.8}/>
-        {icon.map((pts, k) => <GlowLine key={k} points={pts} width={1.8} lineRef={(el) => { iconRefs.current[k] = el; }}/>)}
-        {TRACES.map((pts, k) => <GlowLine key={k} points={pts} width={1} lineRef={(el) => { traceRefs.current[k] = el; }}/>)}
-        {CRACKS.map((pts, k) => <GlowLine key={k} points={pts} width={1.4} lineRef={(el) => { crackRefs.current[k] = el; }}/>)}
+    {/* the visible node grows from its foot on the stem (STEM_DROP below the pod's centre) */}
+    <group ref={foot} position={[0, -STEM_DROP, 0]}>
+      <group ref={visual}>
+        <group position={[0, STEM_DROP, 0]}>
+          {/* an invisible, slightly larger target makes the pod easy to hover and click */}
+          <mesh onPointerOver={(e) => { e.stopPropagation(); setHovered(i); document.body.style.cursor = 'pointer'; }}
+            onPointerOut={() => { setHovered(null); document.body.style.cursor = ''; }}
+            onClick={(e) => { e.stopPropagation(); onSelect(i); }}>
+            <sphereGeometry args={[POD * 1.55, 12, 10]}/>
+            <meshBasicMaterial transparent opacity={0} depthWrite={false}/>
+          </mesh>
+
+          {last && <group position={[0, 0, -0.06]}>
+            {Array.from({length: PETALS}, (_, k) => <mesh key={k} ref={(el) => { petals.current[k] = el; }} geometry={shapes.petal}
+              material={petalMaterial} visible={false}/>)}
+          </group>}
+
+          <mesh geometry={shapes.pod} material={podMaterial} scale={[1, 1.08, 0.72]}/>
+          <group position={[0, 0, POD * 0.72 + 0.01]} scale={1.2}>
+            {icon.map((pts, k) => <GlowLine key={k} points={pts} lineRef={(el) => { iconRefs.current[k] = el; }}/>)}
+          </group>
+
+          {/* the short stalk from the stem up to the pod, and the leaves at its foot */}
+          <mesh ref={petiole} position={[0, -(STEM_DROP + POD * 0.85) / 2, 0]} geometry={shapes.petiole} material={stalkMaterial}/>
+          {leaves.map((leaf, side) => <group key={side} ref={leaf} position={[side === 0 ? -0.05 : 0.05, -STEM_DROP + 0.04, 0.02]}>
+            <mesh geometry={shapes.leaf} material={leafMaterial}/>
+          </group>)}
+        </group>
       </group>
-      <group position={[0, 0, -DEPTH / 2 - 0.004]}><GlowLine points={frame} lineRef={outlineBack} width={1.2}/></group>
-      {ringPlacements.map((ring, k) => <mesh key={k} position={ring.position} quaternion={ring.quaternion} ref={(el) => { rings.current[k] = el; }}>
-        <torusGeometry args={[0.13, 0.022, 10, 36, Math.PI * 1.7]}/>
-        <meshBasicMaterial transparent toneMapped={false}/>
-      </mesh>)}
     </group>
 
-    {/* label under the block: also the keyboard way in */}
-    <Html position={[0, -TILE / 2 - 0.58, 0]} center zIndexRange={[30, 10]}>
+    {/* label under the node: also the keyboard way in */}
+    <Html position={[0, labelY, 0]} center zIndexRange={[30, 10]}>
       <button type="button" data-bs-label={i} className={`bs-label ${stage.status} ${selected ? 'selected' : ''}`}
         onClick={() => onSelect(i)}
         onFocus={() => setHovered(i)} onBlur={() => setHovered(null)}
@@ -361,13 +438,14 @@ function Block({i, n, stage, position, prevDir, nextDir, tl, pal, reduced, verti
       </button>
     </Html>
 
-    {hovered && !selected && stage.status !== 'failed' && <Html position={[0, TILE / 2 + 0.32, 0]} center zIndexRange={[40, 30]}>
+    {hovered && !selected && stage.status !== 'failed' && <Html position={[0, labelAbove ? POD + 1.55 : POD + (last ? 1.05 : 0.6), 0]} center zIndexRange={[40, 30]}>
       <div className="bs-tooltip" role="tooltip">{stage.description}</div>
     </Html>}
 
-    {stage.status === 'failed' && <Html position={vertical ? [0, -TILE / 2 - 1.35, 0.3] : [0, TILE / 2 + 0.85, 0]} center zIndexRange={[45, 35]}>
+    {/* below the plant, where no other label sits */}
+    {stage.status === 'failed' && <Html position={vertical ? [0, -STEM_DROP - 1.4, 0.3] : [0, -STEM_DROP - (labelAbove ? 3.15 : 2.7), 0.3]} center zIndexRange={[45, 35]}>
       <div className="bs-error" role="alert">
-        <p>{stage.reason || 'This stage did not go through.'}</p>
+        <p>{stage.reason || 'This stage failed.'}</p>
         {onRetry && <button type="button" className="bs-retry" onClick={onRetry}><RotateCcw size={14}/>Retry</button>}
       </div>
     </Html>}
@@ -375,157 +453,93 @@ function Block({i, n, stage, position, prevDir, nextDir, tl, pal, reduced, verti
 }
 
 // ---------------------------------------------------------------------------
-// A beam between two blocks: two halves that meet in the middle (until they snap)
+// Small leaves along the stems: one instanced mesh for the whole plant
 // ---------------------------------------------------------------------------
-const SPARKS = 40;
+const STEM_LEAVES = [[0.36, 1], [0.7, -1]]; // [where along the segment, which side]
 
-function Beam({k, from, to, tl, pal, reduced}) {
-  const halves = [useRef(), useRef()];
-  const cores = [useRef(), useRef()];
-  const glows = [useRef(), useRef()];
-  const particles = useRef();
-  const pulse = useRef();
-  const sparks = useRef();
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const col = useMemo(() => new THREE.Color(), []);
+function StemLeaves({curves, plant, pal, shapes, reduced}) {
+  const mesh = useRef();
+  const count = curves.length * STEM_LEAVES.length;
+  const tmp = useMemo(() => ({
+    p: new THREE.Vector3(), tan: new THREE.Vector3(), perp: new THREE.Vector3(), dir: new THREE.Vector3(),
+    x: new THREE.Vector3(), z: new THREE.Vector3(), m: new THREE.Matrix4(), s: new THREE.Vector3(), c: new THREE.Color(),
+  }), []);
 
-  const geo = useMemo(() => {
-    const dir = to.clone().sub(from).normalize();
-    const start = from.clone().add(dir.clone().multiplyScalar(TILE / 2 + 0.06));
-    const end = to.clone().sub(dir.clone().multiplyScalar(TILE / 2 + 0.06));
-    const length = start.distanceTo(end);
-    const perp = new THREE.Vector3().crossVectors(dir, Z).normalize();
-    if (perp.lengthSq() < 0.01) perp.set(1, 0, 0);
-    const quat = new THREE.Quaternion().setFromUnitVectors(UP, dir);
-    const mid = start.clone().add(end).multiplyScalar(0.5);
-    const velocities = Array.from({length: SPARKS}, (_, s) => new THREE.Vector3(
-      (rand(s * 3 + k) - 0.5) * 3.2, rand(s * 3 + 1 + k) * 2.6 + 0.4, (rand(s * 3 + 2 + k) - 0.5) * 3.2));
-    return {dir, start, end, length, perp, quat, mid, velocities};
-  }, [from, to, k]);
+  useLayoutEffect(() => {
+    for (let j = 0; j < count; j++) mesh.current.setColorAt(j, pal.leaf);
+    mesh.current.instanceColor.needsUpdate = true;
+  }, [count, pal]);
 
-  useFrame((_, rawDelta) => {
+  useFrame(() => {
     const t = now();
-    const delta = Math.min(rawDelta, MAX_DELTA);
-    const state = tl.current;
-    const a = state.items[k];
-    const b = state.items[k + 1];
-    const fail = failure(state);
-    const n = state.items.length;
-
-    // grow in after the blocks have risen
-    const growStart = state.appearAt === null ? Infinity : state.appearAt + n * APPEAR_STAGGER + 0.2 + k * 0.12;
-    const grow = reduced ? (state.appearAt === null ? 0 : 1) : easeOutCubic(clamp01((t - growStart) / 0.45));
-
-    // what this link is doing
-    const breaking = fail.index === k + 1;
-    const deadLink = fail.index >= 0 && k + 1 > fail.index;
-    const healing = !breaking && b.prev === 'failed' && b.at !== null && t - b.at < HEAL_TIME;
-    const sinceFail = t - fail.at;
-    const live = a.status === 'success' && !breaking && !deadLink;
-
-    // colour: carries the colour of the stage it leaves, red while breaking, dark when dead
-    col.copy(live ? (b.status === 'processing' ? pal.processing : pal.success) : pal.pending);
-    let opacity = live ? 1 : 0.35;
-    let intensity = (live ? 2.4 : 0.9) * pal.glow;
-    let split = 0;
-    if (breaking) {
-      const flick = clamp01(sinceFail / FLICKER);
-      col.lerp(pal.failed, reduced ? 1 : flick);
-      intensity = 2.6 * pal.glow;
-      if (!reduced && sinceFail < FLICKER) opacity = 0.25 + 0.75 * rand(Math.floor(t * 40) + k); // glitch
-      split = reduced ? 0.35 : easeOutCubic(clamp01((sinceFail - FLICKER) / SNAP_TIME));
-      if (!reduced) opacity *= 1 - 0.75 * split;
-      else opacity = 0.7;
-    } else if (deadLink) {
-      const fade = reduced ? 1 : clamp01((t - (fail.at + FLICKER + 0.5 + (k + 1 - fail.index) * 0.2)) / 0.4);
-      col.lerp(pal.dead, fade);
-      opacity *= 1 - 0.85 * fade;
-      intensity *= 1 - 0.7 * fade;
-    } else if (healing) {
-      split = 1 - easeOutCubic(clamp01((t - b.at) / HEAL_TIME));
-    }
-    if (!reduced && live) intensity *= 0.95 + 0.05 * Math.sin(t * 1.5 + k);
-    if (!pal.additive) intensity = Math.max(intensity, 1);
-
-    // the two halves: meet in the middle, or fly apart around the break
-    const half = geo.length / 2;
-    for (let h = 0; h < 2; h++) {
-      const g = halves[h].current;
-      const covered = h === 0 ? Math.min(grow, 0.5) : Math.max(grow - 0.5, 0);
-      const len = Math.max(covered * geo.length, 0.0001);
-      const startAt = h === 0 ? 0 : half;
-      const sign = h === 0 ? -1 : 1;
-      g.position.copy(geo.start).addScaledVector(geo.dir, startAt + len / 2)
-        .addScaledVector(geo.dir, sign * split * 0.7)
-        .addScaledVector(UP, split * 0.25 * (h === 0 ? 1 : -0.6));
-      g.quaternion.copy(geo.quat);
-      g.rotateOnWorldAxis(geo.perp, sign * split * 0.9);
-      g.scale.set(1, len, 1);
-      g.visible = covered > 0.001;
-      cores[h].current.color.copy(col).multiplyScalar(intensity);
-      cores[h].current.opacity = opacity;
-      glows[h].current.color.copy(col).multiplyScalar(intensity * 0.6);
-      glows[h].current.opacity = opacity * 0.22;
-    }
-
-    // energy particles running along a live beam
-    const count = 5;
-    for (let p = 0; p < count; p++) {
-      const u = (t * 0.42 + p / count) % 1;
-      const on = live && !reduced && grow >= 1;
-      dummy.position.copy(geo.start).addScaledVector(geo.dir, u * geo.length);
-      dummy.scale.setScalar(on ? 0.9 + 0.4 * Math.sin(u * Math.PI) : 0.0001);
-      dummy.updateMatrix();
-      particles.current.setMatrixAt(p, dummy.matrix);
-    }
-    particles.current.instanceMatrix.needsUpdate = true;
-    particles.current.material.color.copy(col).multiplyScalar(3.2 * pal.glow);
-
-    // success: a bright impulse runs to the next block and wakes it up
-    const pulseT = a.status === 'success' && a.prev !== 'success' && a.at !== null ? (t - a.at - 0.15) / 0.7 : -1;
-    if (pulseT > 0 && pulseT < 1 && !reduced) {
-      pulse.current.visible = true;
-      pulse.current.position.copy(geo.start).addScaledVector(geo.dir, pulseT * geo.length);
-      pulse.current.scale.setScalar(1 + 0.6 * Math.sin(pulseT * Math.PI));
-      pulse.current.material.color.copy(pal.success).multiplyScalar(3 * pal.glow);
-    } else pulse.current.visible = false;
-
-    // sparks fly from the break
-    const sparkT = breaking && !reduced ? sinceFail - FLICKER : -1;
-    for (let s = 0; s < SPARKS; s++) {
-      if (sparkT > 0 && sparkT < 1) {
-        const v = geo.velocities[s];
-        dummy.position.copy(geo.mid).addScaledVector(v, sparkT * 0.55);
-        dummy.position.y -= 2.2 * sparkT * sparkT;
-        dummy.scale.setScalar((1 - sparkT) * (0.6 + rand(s) * 0.8));
-      } else dummy.scale.setScalar(0.0001);
-      dummy.position.x += 0;
-      dummy.updateMatrix();
-      sparks.current.setMatrixAt(s, dummy.matrix);
-    }
-    sparks.current.instanceMatrix.needsUpdate = true;
-    sparks.current.material.color.copy(pal.spark).lerp(pal.failed, clamp01(sparkT)).multiplyScalar(4 * pal.glow);
+    curves.forEach((curve, k) => {
+      const reach = easeInOutCubic(plant.grow[k]) * (1 - 0.45 * easeOutCubic(plant.wilt[k]));
+      const wilt = plant.wilt[k];
+      const dry = plant.dry[k];
+      STEM_LEAVES.forEach(([u, side], l) => {
+        const j = k * STEM_LEAVES.length + l;
+        const size = clamp01((reach - u) / 0.15) * 0.42;
+        curve.getPointAt(u, tmp.p);
+        curve.getTangentAt(u, tmp.tan);
+        tmp.perp.set(-tmp.tan.y, tmp.tan.x, 0).normalize().multiplyScalar(side);
+        // point out and up from the stem, flutter a little, droop when dry or wilting
+        tmp.dir.copy(tmp.perp).addScaledVector(UP, 0.6).addScaledVector(tmp.tan, 0.25);
+        if (!reduced) tmp.dir.addScaledVector(tmp.tan, 0.12 * Math.sin(t * 1.7 + j * 1.9));
+        tmp.dir.addScaledVector(UP, -1.6 * Math.max(dry, wilt)).normalize();
+        // face the camera as much as the leaf's direction allows
+        tmp.z.copy(Z).addScaledVector(tmp.dir, -Z.dot(tmp.dir)).normalize();
+        tmp.x.crossVectors(tmp.dir, tmp.z);
+        tmp.m.makeBasis(tmp.x, tmp.dir, tmp.z);
+        tmp.s.setScalar(Math.max(size, 0.0001));
+        tmp.m.scale(tmp.s).setPosition(tmp.p);
+        mesh.current.setMatrixAt(j, tmp.m);
+        mesh.current.setColorAt(j, tmp.c.copy(pal.leaf).lerp(pal.failed, wilt * 0.7).lerp(pal.dead, dry));
+      });
+    });
+    mesh.current.instanceMatrix.needsUpdate = true;
+    mesh.current.instanceColor.needsUpdate = true;
   });
 
-  return <group>
-    {[0, 1].map((h) => <group key={h} ref={halves[h]}>
-      <mesh><cylinderGeometry args={[0.028, 0.028, 1, 10, 1, true]}/><meshBasicMaterial ref={cores[h]} transparent toneMapped={false}/></mesh>
-      <mesh><cylinderGeometry args={[0.085, 0.085, 1, 14, 1, true]}/><meshBasicMaterial ref={glows[h]} transparent depthWrite={false} blending={pal.additive ? THREE.AdditiveBlending : THREE.NormalBlending} toneMapped={false}/></mesh>
-    </group>)}
-    <instancedMesh ref={particles} args={[null, null, 5]}>
-      <sphereGeometry args={[0.04, 10, 10]}/>
-      <meshBasicMaterial toneMapped={false}/>
-    </instancedMesh>
-    <mesh ref={pulse} visible={false}><sphereGeometry args={[0.06, 14, 14]}/><meshBasicMaterial toneMapped={false}/></mesh>
-    <instancedMesh ref={sparks} args={[null, null, SPARKS]}>
-      <sphereGeometry args={[0.022, 6, 6]}/>
-      <meshBasicMaterial toneMapped={false}/>
-    </instancedMesh>
-  </group>;
+  return <instancedMesh ref={mesh} args={[shapes.leaf, null, count]} frustumCulled={false}>
+    <meshStandardMaterial roughness={0.6} side={THREE.DoubleSide}/>
+  </instancedMesh>;
 }
 
 // ---------------------------------------------------------------------------
-// Floor with soft pools of light under the blocks
+// Pollen drifting around healthy nodes (not with reduced motion or on slow devices)
+// ---------------------------------------------------------------------------
+const POLLEN = 18;
+
+function Pollen({positions, stages, plant, pal, enabled}) {
+  const mesh = useRef();
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  useFrame(() => {
+    const t = now();
+    for (let j = 0; j < POLLEN; j++) {
+      const i = j % positions.length;
+      const healthy = enabled && stages[i].status === 'success' && plant.sprout[i] > 0.95 && plant.dry[i] < 0.1;
+      const phase = t * 0.35 + j * 1.7;
+      dummy.position.set(
+        positions[i].x + Math.cos(phase) * (0.7 + rand(j) * 0.4),
+        positions[i].y + 0.25 + Math.sin(t * 0.7 + j) * 0.5,
+        positions[i].z + Math.sin(phase) * 0.45,
+      );
+      dummy.scale.setScalar(healthy ? 0.022 + 0.012 * (0.5 + 0.5 * Math.sin(t * 3 + j)) : 0.0001);
+      dummy.updateMatrix();
+      mesh.current.setMatrixAt(j, dummy.matrix);
+    }
+    mesh.current.instanceMatrix.needsUpdate = true;
+  });
+  return <instancedMesh ref={mesh} args={[null, null, POLLEN]} frustumCulled={false}>
+    <sphereGeometry args={[1, 8, 6]}/>
+    <meshBasicMaterial color={pal.pollen} toneMapped={false} transparent opacity={0.9}
+      blending={pal.additive ? THREE.AdditiveBlending : THREE.NormalBlending} depthWrite={false}/>
+  </instancedMesh>;
+}
+
+// ---------------------------------------------------------------------------
+// Ground: a floor with soft pools of light under the nodes, and the soil the plant grows from.
+// On phones there is no floor; the plant hangs from a planter instead.
 // ---------------------------------------------------------------------------
 function usePoolTexture() {
   return useMemo(() => {
@@ -544,41 +558,53 @@ function usePoolTexture() {
   }, []);
 }
 
-function Floor({positions, tl, pal, reduced}) {
+function Ground({positions, root, stages, plant, pal, vertical, reduced}) {
   const texture = usePoolTexture();
   const pools = useRef([]);
   useFrame(() => {
     const t = now();
-    const fail = failure(tl.current);
     pools.current.forEach((pool, i) => {
       if (!pool) return;
-      const item = tl.current.items[i];
-      const dead = fail.index >= 0 && i > fail.index;
-      const c = dead ? pal.dead : pal[item.status] || pal.pending;
-      pool.material.color.copy(c);
-      const appear = tl.current.appearAt === null ? 0 : clamp01((t - tl.current.appearAt - i * APPEAR_STAGGER) / APPEAR_TIME);
-      pool.material.opacity = appear * (dead ? 0.15 : item.status === 'pending' ? 0.25 : 0.55) * (reduced ? 1 : 0.96 + 0.04 * Math.sin(t * 1.2 + i));
+      const status = stages[i].status;
+      pool.material.color.copy(pal[status] || pal.pending).lerp(pal.dead, plant.dry[i]);
+      const strength = status === 'pending' && plant.grow[i] <= 0 ? 0.2 : 0.5;
+      pool.material.opacity = strength * (0.4 + 0.6 * plant.sprout[i]) * (reduced ? 1 : 0.95 + 0.05 * Math.sin(t * 1.2 + i));
     });
   });
+
+  if (vertical) {
+    return <group position={[root.x, root.y, root.z]}>
+      <mesh position={[0, -0.42, 0]}><cylinderGeometry args={[0.62, 0.46, 0.72, 24]}/><meshStandardMaterial color={pal.pot} roughness={0.8}/></mesh>
+      <mesh position={[0, -0.07, 0]}><cylinderGeometry args={[0.58, 0.58, 0.06, 24]}/><meshStandardMaterial color={pal.soil} roughness={1}/></mesh>
+    </group>;
+  }
   return <group>
     <mesh rotation-x={-Math.PI / 2} position={[0, FLOOR_Y, 0]}>
       <planeGeometry args={[60, 60]}/>
-      {pal.mirror > 0
-        ? <MeshReflectorMaterial blur={[300, 80]} resolution={512} mixBlur={1} mixStrength={pal.mix} roughness={0.85}
-          depthScale={1.1} minDepthThreshold={0.4} maxDepthThreshold={1.4} color={pal.floor} metalness={pal.metal} mirror={pal.mirror}/>
-        : <meshStandardMaterial color={pal.floor} roughness={1} metalness={0}/>}
+      <meshStandardMaterial color={pal.ground} roughness={1} metalness={0}/>
     </mesh>
     {positions.map((p, i) => <mesh key={i} ref={(el) => { pools.current[i] = el; }} rotation-x={-Math.PI / 2} position={[p.x, FLOOR_Y + 0.01, p.z]}>
-      <planeGeometry args={[3.2, 3.2]}/>
+      <planeGeometry args={[3, 3]}/>
       <meshBasicMaterial map={texture} transparent depthWrite={false} blending={pal.additive ? THREE.AdditiveBlending : THREE.NormalBlending} toneMapped={false}/>
     </mesh>)}
+    {/* the mound of soil, with a few pebbles */}
+    <group position={[root.x, FLOOR_Y, root.z]}>
+      <mesh scale={[1.25, 0.42, 0.95]}>
+        <sphereGeometry args={[1, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2]}/>
+        <meshStandardMaterial color={pal.soil} roughness={1}/>
+      </mesh>
+      {[[-0.6, 0.12, 0.45, 0.09], [0.55, 0.1, 0.5, 0.07], [0.2, 0.08, -0.7, 0.08]].map(([x, y, z, r]) => <mesh key={x} position={[x, y, z]}>
+        <sphereGeometry args={[r, 10, 8]}/>
+        <meshStandardMaterial color={pal.soilDark} roughness={0.9}/>
+      </mesh>)}
+    </group>
   </group>;
 }
 
 // ---------------------------------------------------------------------------
-// Camera: dolly in on appear, follow the pointer a little, focus a selected block
+// Camera: dolly in on appear, follow the pointer a little, focus a selected node
 // ---------------------------------------------------------------------------
-function CameraRig({positions, vertical, selected, tl, reduced, rowTurn}) {
+function CameraRig({positions, vertical, selected, appearAt, reduced, rowTurn}) {
   const {camera, size} = useThree();
   const target = useMemo(() => new THREE.Vector3(), []);
   const desired = useMemo(() => new THREE.Vector3(), []);
@@ -590,17 +616,17 @@ function CameraRig({positions, vertical, selected, tl, reduced, rowTurn}) {
     const aspect = size.width / Math.max(size.height, 1);
     const fov = THREE.MathUtils.degToRad(camera.fov);
     if (vertical) {
-      const h = (n - 1) * V_SPACING + TILE + 1.4;
+      const h = (n - 1) * V_SPACING + NODE_SIZE + 1.4 + 1.9; // the planter sits above the first node
       const dist = (h / 2) / Math.tan(fov / 2) + 0.6;
       return {pos: new THREE.Vector3(0.5, 0.5, dist), look: new THREE.Vector3(0, -0.1, 0)};
     }
-    // fit the row's width (the near end is closer, so add half the row's depth) and the height
-    const w = ((n - 1) * SPACING + TILE) * Math.cos(rowTurn) + 1.2;
-    const depth = (n - 1) * SPACING * Math.sin(Math.abs(rowTurn));
-    const byWidth = (w * 0.62) / (Math.tan(fov / 2) * aspect) + depth * 0.5;
-    const byHeight = ((TILE + 2.2) * 0.6) / Math.tan(fov / 2);
+    // fit the row and the soil (the near end is closer, so add half the row's depth) and the height
+    const w = ((n - 1) * SPACING + SOIL_GAP + NODE_SIZE) * Math.cos(rowTurn) + 1.2;
+    const depth = ((n - 1) * SPACING + SOIL_GAP) * Math.sin(Math.abs(rowTurn));
+    const byWidth = (w * 0.56) / (Math.tan(fov / 2) * aspect) + depth * 0.5;
+    const byHeight = ((NODE_SIZE + 2.4) * 0.6) / Math.tan(fov / 2);
     const dist = Math.max(byWidth, byHeight);
-    return {pos: new THREE.Vector3(0.6, dist * 0.3, dist), look: new THREE.Vector3(0.35, -0.3, 0)};
+    return {pos: new THREE.Vector3(0.6, dist * 0.3, dist), look: new THREE.Vector3(0.2, -0.3, 0)};
   }, [positions.length, size.width, size.height, vertical, camera.fov, rowTurn]);
 
   useEffect(() => {
@@ -612,8 +638,7 @@ function CameraRig({positions, vertical, selected, tl, reduced, rowTurn}) {
   useFrame(({pointer}, rawDelta) => {
     const t = now();
     const delta = Math.min(rawDelta, MAX_DELTA);
-    const appearAt = tl.current.appearAt;
-    const dolly = appearAt === null || reduced ? 1 : easeOutCubic(clamp01((t - appearAt - 0.3) / 1.8));
+    const dolly = appearAt.current === null || reduced ? 1 : easeOutCubic(clamp01((t - appearAt.current - 0.3) / 1.8));
     if (selected !== null && positions[selected]) {
       world.copy(positions[selected]);
       if (!vertical) world.applyAxisAngle(UP, rowTurn);
@@ -638,73 +663,101 @@ function CameraRig({positions, vertical, selected, tl, reduced, rowTurn}) {
 }
 
 // ---------------------------------------------------------------------------
-// Post: bloom on the glow, a vignette, and a short chromatic glitch when the chain breaks
+// Quality: start high; if frames slow down, lower the resolution and drop the bloom pass
 // ---------------------------------------------------------------------------
-function Effects({tl, pal, reduced, multisampling}) {
-  const aberration = useRef();
-  const offset = useMemo(() => new THREE.Vector2(0, 0), []);
-  useFrame(() => {
-    const t = now();
-    const fail = failure(tl.current);
-    let amount = 0;
-    if (!reduced && fail.index >= 0) {
-      const s = t - fail.at - FLICKER;
-      if (s > -0.3 && s < 0.6) amount = 0.004 * (1 - Math.abs(s - 0.05) / 0.6) * (0.6 + 0.4 * rand(Math.floor(t * 30)));
-    }
-    offset.set(Math.max(amount, 0), Math.max(amount, 0) * 0.6);
-    if (aberration.current) aberration.current.offset = offset;
-  });
-  return <EffectComposer multisampling={multisampling} enableNormalPass={false}>
-    <Bloom mipmapBlur intensity={pal.bloom} luminanceThreshold={0.9} luminanceSmoothing={0.2}/>
-    <ChromaticAberration ref={aberration} offset={offset} radialModulation={false} modulationOffset={0}/>
-    <Vignette offset={0.25} darkness={pal.vignette}/>
-  </EffectComposer>;
+function AdaptiveQuality({onChange}) {
+  const setDpr = useThree((state) => state.setDpr);
+  const low = () => { setDpr(1); onChange('low'); };
+  const high = () => { setDpr(Math.min(window.devicePixelRatio || 1, 1.75)); onChange('high'); };
+  return <PerformanceMonitor flipflops={3} onDecline={low} onIncline={high} onFallback={low}/>;
 }
 
 // ---------------------------------------------------------------------------
 // Scene
 // ---------------------------------------------------------------------------
-function Scene({stages, active, reducedMotion, vertical, selected, onSelect, onRetry, theme}) {
+function Scene({stages, active, reducedMotion, vertical, selected, onSelect, onRetry, theme, quality}) {
   const [hovered, setHovered] = useState(null);
   const pal = useMemo(() => makePalette(theme), [theme]);
-  const tl = useTimeline(stages, active);
+  const appearAt = useRef(null);
+  const plant = useRef(createPlant(stages.length));
+  if (plant.current.grow.length !== stages.length) plant.current = createPlant(stages.length);
+  const sway = useRef();
+
+  useEffect(() => {
+    if (active && appearAt.current === null) appearAt.current = now() + 0.15;
+  }, [active]);
+
+  // level of detail: lighter stems on phones
+  const lod = vertical ? {tubular: 28, radial: 6} : {tubular: 56, radial: 10};
   const positions = useMemo(() => layout(stages.length, vertical), [stages.length, vertical]);
+  const root = useMemo(() => rootPoint(positions, vertical), [positions, vertical]);
+  const curves = useMemo(() => stemCurves(positions, root, vertical), [positions, root, vertical]);
+  const radii = useMemo(() => curves.map((_, k) => Math.max(0.05, 0.095 - 0.012 * k)), [curves]);
+  const stems = useMemo(() => curves.map((curve, k) => stemGeometry(curve, radii[k], lod.tubular, lod.radial)), [curves, radii, lod.tubular, lod.radial]);
+  const shapes = useMemo(() => ({
+    leaf: leafGeometry(1.15, 0.52),
+    petal: leafGeometry(0.85, 0.4, 0.5).translate(0, 0.22, 0),
+    pod: new THREE.SphereGeometry(POD, vertical ? 20 : 32, vertical ? 14 : 24),
+    petiole: new THREE.CylinderGeometry(0.04, 0.05, STEM_DROP - POD * 0.85 + 0.25, 8),
+  }), [vertical]);
+  useEffect(() => () => { stems.forEach((geometry) => geometry.dispose()); }, [stems]);
+  useEffect(() => () => { Object.values(shapes).forEach((geometry) => geometry.dispose()); }, [shapes]);
+
   const rowTurn = vertical ? 0 : ROW_TURN;
-  const dirs = useMemo(() => positions.map((p, i) => (i < positions.length - 1 ? positions[i + 1].clone().sub(p).normalize() : null)), [positions]);
+
+  useFrame((_, rawDelta) => {
+    const t = now();
+    stepPlant(plant.current, stages, appearAt.current, t, Math.min(rawDelta, MAX_DELTA), reducedMotion);
+    // a gentle breeze: the whole plant sways from its root
+    if (sway.current) {
+      sway.current.rotation.z = reducedMotion ? 0 : Math.sin(t * 0.55) * 0.012 + Math.sin(t * 0.93) * 0.004;
+      sway.current.rotation.x = reducedMotion ? 0 : Math.sin(t * 0.41) * 0.01;
+    }
+  });
 
   return <>
     <color attach="background" args={[pal.bg]}/>
-    <fog attach="fog" args={[pal.bg, 10, 30]}/>
+    <fog attach="fog" args={[pal.bg, 12, 32]}/>
     <ambientLight intensity={pal.ambient}/>
-    <directionalLight position={[-4, 6, 5]} intensity={0.6} color="#cfeee0"/>
-    <pointLight position={[0, 3, 4]} intensity={8} distance={14} color={pal.key}/>
-    <Environment resolution={256} frames={1}>
-      <Lightformer form="rect" intensity={2.2} position={[0, 5, -8]} scale={[14, 3, 1]} color="#bfe9ff"/>
-      <Lightformer form="rect" intensity={1.4} position={[-7, 2, 2]} rotation-y={Math.PI / 2} scale={[8, 2, 1]} color="#3cf2a0"/>
-      <Lightformer form="rect" intensity={1.2} position={[7, 1, 3]} rotation-y={-Math.PI / 2} scale={[8, 2, 1]} color="#3cc8f2"/>
-      <Lightformer form="circle" intensity={3} position={[0, 7, 2]} scale={3} color="#ffffff"/>
-    </Environment>
+    <hemisphereLight args={[pal.sky, pal.groundLight, pal.hemi]}/>
+    <directionalLight position={[-4, 7, 6]} intensity={pal.sun} color={pal.sunColor}/>
+    <pointLight position={[0, 2.5, 4]} intensity={pal.additive ? 6 : 2} distance={14} color="#9be7b4"/>
 
     <group rotation-y={rowTurn}>
-      {stages.map((stage, i) => <Block key={stage.id} i={i} n={stages.length} stage={stage} position={positions[i]}
-        prevDir={i > 0 ? dirs[i - 1] : null} nextDir={dirs[i]} tl={tl} pal={pal} reduced={reducedMotion} vertical={vertical}
-        hovered={hovered === i} selected={selected === i} setHovered={setHovered} onSelect={onSelect} onRetry={onRetry}/>)}
-      {positions.slice(0, -1).map((p, k) => <Beam key={`${k}-${positions.length}`} k={k} from={p} to={positions[k + 1]} tl={tl} pal={pal} reduced={reducedMotion}/>)}
-      {!vertical && <Floor positions={positions} tl={tl} pal={pal} reduced={reducedMotion}/>}
+      {/* everything that grows hangs off this group, which sways around the root */}
+      <group position={[root.x, root.y, root.z]}>
+        <group ref={sway}>
+          <group position={[-root.x, -root.y, -root.z]}>
+            {curves.map((curve, k) => <Stem key={`${k}-${positions.length}-${vertical}`} k={k} curve={curve} geometry={stems[k]} radius={radii[k]}
+              plant={plant.current} pal={pal} radial={lod.radial} reduced={reducedMotion}/>)}
+            <StemLeaves curves={curves} plant={plant.current} pal={pal} shapes={shapes} reduced={reducedMotion}/>
+            {stages.map((stage, i) => <Node key={stage.id} i={i} n={stages.length} stage={stage} position={positions[i]}
+              plant={plant.current} pal={pal} shapes={shapes} reduced={reducedMotion} vertical={vertical}
+              hovered={hovered === i} selected={selected === i} setHovered={setHovered} onSelect={onSelect} onRetry={onRetry}/>)}
+            <Pollen positions={positions} stages={stages} plant={plant.current} pal={pal} enabled={!reducedMotion && quality === 'high'}/>
+          </group>
+        </group>
+      </group>
+      <Ground positions={positions} root={root} stages={stages} plant={plant.current} pal={pal} vertical={vertical} reduced={reducedMotion}/>
     </group>
 
-    <CameraRig positions={positions} vertical={vertical} selected={selected} tl={tl} reduced={reducedMotion} rowTurn={rowTurn}/>
-    <Effects tl={tl} pal={pal} reduced={reducedMotion} multisampling={vertical ? 0 : 4}/>
+    <CameraRig positions={positions} vertical={vertical} selected={selected} appearAt={appearAt} reduced={reducedMotion} rowTurn={rowTurn}/>
+    {quality === 'high' && <EffectComposer multisampling={vertical ? 0 : 4} enableNormalPass={false}>
+      <Bloom mipmapBlur intensity={pal.bloom} luminanceThreshold={0.82} luminanceSmoothing={0.2}/>
+      <Vignette offset={0.25} darkness={pal.vignette}/>
+    </EffectComposer>}
   </>;
 }
 
 export default function BlockchainScene(props) {
   const {active, onSelect, selected} = props;
+  const [quality, setQuality] = useState('high');
   return <div className="bs-canvas">
-    <Canvas dpr={[1, 2]} frameloop={active ? 'always' : 'never'} camera={{fov: 35, position: [0, 3, 12], near: 0.1, far: 80}}
-      gl={{antialias: false, powerPreference: 'high-performance'}}
+    <Canvas dpr={[1, 1.75]} frameloop={active ? 'always' : 'never'} camera={{fov: 35, position: [0, 3, 12], near: 0.1, far: 80}}
+      gl={{antialias: true, powerPreference: 'high-performance'}}
       onPointerMissed={() => { if (selected !== null) onSelect(selected); }}>
-      <Scene {...props}/>
+      <AdaptiveQuality onChange={setQuality}/>
+      <Scene {...props} quality={quality}/>
     </Canvas>
   </div>;
 }

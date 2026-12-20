@@ -1,5 +1,8 @@
 """Writes sample audit packs (PDF and CSV) for a made-up decided application into `docs/api/mocks/` (ALG4-236).
 
+The sample application has also been settled on the local chain (`chain`), so the packs show the
+"Blockchain settlement" section; its transaction hashes are made up.
+
 The samples are produced by the real renderers, so they always match what `GET .../audit-pack` returns. AL-Web can
 use them while the download UI is built (ALG4-239). No Firebase or network access is needed.
 
@@ -8,6 +11,7 @@ Usage (from `api/`):
 """
 
 import datetime
+import hashlib
 from pathlib import Path
 
 from src.assessments.enums import AIDecision, AssessmentStatus
@@ -21,6 +25,10 @@ from src.audit_packs.content import build_content
 from src.audit_packs.models import AuditPackModel
 from src.audit_packs.rendering import render_csv, render_pdf
 from src.auth.enums import UserRole
+from src.blockchain.enums import LoanNoteStatus
+from src.blockchain.hashing import application_ref, canonical_json, sha256_text, to_hex
+from src.blockchain.models import AuditEntryModel, ChainTxModel, LoanChainModel
+from src.blockchain.settlement import build_decision_snapshot
 from src.loan_applications import calculations
 from src.loan_applications.enums import (
     BerRating,
@@ -177,6 +185,7 @@ def sample_pack() -> AuditPackModel:
             step_number=5, agent="risk", summary="Low risk, 94% approval chance"
         ),
     ]
+    application.chain = sample_chain(application, assessment)
     return AuditPackModel(
         application=application,
         borrower=UserInfoModel(
@@ -190,6 +199,46 @@ def sample_pack() -> AuditPackModel:
         agent_steps=steps,
         generated_by_id="demo-officer",
         generated_at=at(4, 10),
+    )
+
+
+def _demo_hash(label: str) -> str:
+    """A fixed, made-up 32-byte value for the sample (real ones come from the chain)."""
+    return to_hex(hashlib.sha256(f"agentic-lender demo {label}".encode()).digest())
+
+
+def sample_chain(
+    application: LoanApplicationModel, assessment: AssessmentModel
+) -> LoanChainModel:
+    """What POST .../settlement stores after an approval on the local Hardhat chain.
+
+    The snapshot and its hash are real (built like AL-Core builds them); the transaction hashes
+    and block numbers are made up, since no chain is running when the sample is generated.
+    """
+    snapshot_json = canonical_json(build_decision_snapshot(application, assessment))
+    audit = AuditEntryModel(
+        event="approved",
+        record_index=0,
+        doc_hash=to_hex(sha256_text(snapshot_json)),
+        snapshot_json=snapshot_json,
+        recorded_at=at(3, 14, 2),
+        tx=ChainTxModel(
+            tx_hash=_demo_hash("record tx"), block_number=3, gas_used=117_317
+        ),
+    )
+    return LoanChainModel(
+        chain_id=31337,
+        registry_address="0x5FbDB2315678afecb367f032d93F642f64180aa3",
+        loan_note_address="0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+        application_ref=to_hex(application_ref(application.loan_application_id)),
+        token_id=1,
+        loan_status=LoanNoteStatus.APPROVED,
+        audit_entries=[audit],
+        loan_txs=[
+            ChainTxModel(
+                tx_hash=_demo_hash("mint tx"), block_number=4, gas_used=218_345
+            )
+        ],
     )
 
 

@@ -79,7 +79,39 @@ export function getLatestAssessment(id) {
   return apiRequest(`${applicationPath(id)}/assessments/latest`);
 }
 
-// Errors from claim, release and starting an assessment.
+// POST .../settlement: the assigned underwriter sends the decision to the blockchain (an
+// AuditRegistry record and, for an approval, a LoanNote token). Safe to repeat. Answers with the
+// application, whose `chain` now points at the transactions.
+export function settleLoanApplication(id) {
+  return apiRequest(`${applicationPath(id)}/settlement`, {method: 'POST'});
+}
+// GET .../settlement/verification: AL-Core re-hashes the record and asks AuditRegistry whether
+// it still matches. Anyone who may see the application.
+export function getSettlementVerification(id) {
+  return apiRequest(`${applicationPath(id)}/settlement/verification`);
+}
+
+// Conversations (ALG4-105). A borrower starts one from AL Mobile with their broker or underwriter;
+// the broker and the underwriter of an application also message each other (kind "staff", which
+// the borrower is not part of). Reading a conversation's messages marks it read.
+export const MAX_MESSAGE_LENGTH = 2000;
+const conversationPath = id => `/api/v1/conversations/${encodeURIComponent(id)}`;
+export function listConversations() {
+  return apiRequest('/api/v1/conversations?limit=100');
+}
+// POST /api/v1/conversations as the application's broker or underwriter: opens (or returns) their
+// conversation with the other one. 409 until both are assigned.
+export function openStaffConversation(applicationId) {
+  return apiRequest('/api/v1/conversations', {method: 'POST', body: {loanApplicationId: applicationId}});
+}
+export function listMessages(conversationId) {
+  return apiRequest(`${conversationPath(conversationId)}/messages?limit=100`);
+}
+export function sendMessage(conversationId, text) {
+  return apiRequest(`${conversationPath(conversationId)}/messages`, {method: 'POST', body: {text}});
+}
+
+// Errors from claim, release, starting an assessment, and opening or sending a message.
 export function actionErrorMessage(error) {
   switch (error?.status) {
     case 0: return error.message;

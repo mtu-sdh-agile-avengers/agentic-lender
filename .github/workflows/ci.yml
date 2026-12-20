@@ -53,6 +53,50 @@ jobs:
       - run: uv python install # version from api/.python-version
       - run: uv sync --frozen
       - run: uv run pytest -q
+      # docs/api/openapi.yaml must match the routes and schemas (ALG4-153)
+      - run: uv run python -m src.scripts.export_openapi --check
+
+  chain:
+    name: Chain · contracts + AL-Core ledger
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: chain/package-lock.json
+      - run: npm ci
+        working-directory: chain
+      - run: npx hardhat test
+        working-directory: chain
+      - name: Local chain with the contracts deployed
+        working-directory: chain
+        env:
+          HARDHAT_IGNITION_CONFIRM_RESET: "false"
+          HARDHAT_IGNITION_CONFIRM_DEPLOYMENT: "false"
+        run: |
+          npx hardhat node > hardhat-node.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf -X POST -H 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' http://127.0.0.1:8545 && break
+            sleep 1
+          done
+          npm run deploy:local
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+      - name: AL-Core gateway against the real contracts
+        working-directory: api
+        env:
+          RUN_MODE: dev
+          CORS_ORIGINS: "[]"
+          CHAIN_IT_DEPLOYMENT_FILE: ../chain/deployments/deployment.31337.json
+        run: |
+          uv python install
+          uv sync --frozen
+          uv run pytest -q tests/blockchain/gateway_integration_test.py
 
   web:
     name: AL-Web · build
@@ -104,15 +148,19 @@ jobs:
         run: docker compose build firebase api ai
       - name: Build the production web image (what deploy.yml ships)
         run: docker build -t al-web web
-      - name: Start emulators, AI engine and AL-Core
-        run: docker compose up -d --wait --wait-timeout 300 firebase ai api
+      - name: Start emulators, AI engine and the local chain
+        run: docker compose up -d --wait --wait-timeout 300 firebase ai chain
+      - name: Deploy the contracts
+        run: docker compose run --rm chain-deploy
+      - name: Start AL-Core
+        run: docker compose up -d --wait --wait-timeout 300 --no-deps api
       - name: Seed demo accounts
         run: docker compose run --rm seed
       - name: Sign-in chain and service wiring
         run: bash infra/ci/smoke-test.sh
       - name: Logs
         if: failure()
-        run: docker compose logs --no-color firebase ai api seed
+        run: docker compose logs --no-color firebase ai chain api seed
       - name: Stop
         if: always()
         run: docker compose down -v

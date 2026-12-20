@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import Any
 
 from src.audit_packs.models import AuditPackModel
+from src.blockchain.models import LoanChainModel, network_name
 
 
 class Kind(StrEnum):
@@ -21,6 +22,9 @@ class Kind(StrEnum):
     BOOL = "bool"
     DATETIME = "datetime"
     LIST = "list"  # list of strings
+    CODE = (
+        "code"  # hashes, addresses, JSON: shown in a monospace font, may break anywhere
+    )
 
 
 @dataclass(frozen=True)
@@ -49,10 +53,11 @@ class Table:
 
 @dataclass(frozen=True)
 class Note:
-    """A titled paragraph of plain text."""
+    """A titled paragraph of plain text (`code`: monospace, e.g. the JSON hashed on-chain)."""
 
     title: str
     text: str
+    code: bool = False
 
 
 Block = Fields | Table | Note
@@ -307,6 +312,14 @@ def build_content(pack: AuditPackModel) -> AuditPackContent:
             ),
         ]
 
+    blocks += _blockchain_blocks(app.chain)
+
+    anchored = (
+        " The underwriting decision itself is anchored on a blockchain: see"
+        " Blockchain settlement."
+        if app.chain is not None
+        else ""
+    )
     blocks.append(
         Note(
             "Integrity",
@@ -314,7 +327,7 @@ def build_content(pack: AuditPackModel) -> AuditPackContent:
             f"{pack.fingerprint}. It is computed over the canonical JSON (sorted keys) of the loan application, "
             "its latest AI assessment and the reasoning steps, so the same record always gives the same "
             "fingerprint and any change to it gives a different one. Generation time and the person who "
-            "downloaded the pack are not part of it.",
+            f"downloaded the pack are not part of it.{anchored}",
         )
     )
 
@@ -326,3 +339,71 @@ def build_content(pack: AuditPackModel) -> AuditPackContent:
         fingerprint=pack.fingerprint,
         blocks=blocks,
     )
+
+
+def _blockchain_blocks(chain: LoanChainModel | None) -> list[Block]:
+    """What AL-Core wrote on-chain for the application (POST .../settlement), with the exact text
+    whose SHA-256 is in AuditRegistry, so anyone can re-hash it and compare."""
+    if chain is None:
+        return [
+            Note(
+                "Blockchain settlement",
+                "Not settled on-chain yet. The bank officer sends the decision to the blockchain"
+                " from the loan file; AL-Core then records its SHA-256 in the AuditRegistry contract"
+                " and, for an approval, issues a LoanNote token to the bank.",
+            )
+        ]
+
+    loan_note = (
+        f"#{chain.token_id} ({chain.loan_status.name.title()})"
+        if chain.token_id is not None and chain.loan_status is not None
+        else None
+    )
+    blocks: list[Block] = [
+        Fields(
+            "Blockchain settlement",
+            [
+                (
+                    "Network",
+                    Value(f"{network_name(chain.chain_id)}, chain ID {chain.chain_id}"),
+                ),
+                ("AuditRegistry contract", Value(chain.registry_address, Kind.CODE)),
+                ("LoanNote contract", Value(chain.loan_note_address, Kind.CODE)),
+                (
+                    "Application reference (keccak256)",
+                    Value(chain.application_ref, Kind.CODE),
+                ),
+                ("Loan note (ERC-721)", Value(loan_note)),
+            ],
+        )
+    ]
+    for entry in chain.audit_entries:
+        title = (
+            f"On-chain record #{entry.record_index}: {entry.event.replace('_', ' ')}"
+        )
+        blocks += [
+            Fields(
+                title,
+                [
+                    (
+                        "Recorded at (block time)",
+                        Value(entry.recorded_at, Kind.DATETIME),
+                    ),
+                    (
+                        "Block",
+                        Value(entry.tx.block_number if entry.tx else None, Kind.NUMBER),
+                    ),
+                    (
+                        "Transaction",
+                        Value(entry.tx.tx_hash if entry.tx else None, Kind.CODE),
+                    ),
+                    ("Document hash (SHA-256)", Value(entry.doc_hash, Kind.CODE)),
+                ],
+            ),
+            Note(
+                f"Snapshot of record #{entry.record_index} (its SHA-256 is the document hash)",
+                entry.snapshot_json,
+                code=True,
+            ),
+        ]
+    return blocks
