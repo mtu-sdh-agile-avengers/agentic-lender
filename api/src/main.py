@@ -25,6 +25,7 @@ from src.reviews.v1.router import router as reviews_router
 from src.stress_tests.v1.router import router as stress_tests_router
 from src.support_tickets.v1.router import router as support_tickets_router
 from src.users.v1.router import router as users_router
+from src.valuations.v1.router import router as valuations_router
 
 
 @asynccontextmanager
@@ -132,6 +133,7 @@ load_routers(
     reviews_router,
     audit_packs_router,
     payments_router,
+    valuations_router,
 )
 
 
