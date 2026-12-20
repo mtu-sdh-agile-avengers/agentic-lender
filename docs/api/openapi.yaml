@@ -420,8 +420,9 @@ paths:
       tags:
       - conversations
       summary: Open Conversation
-      description: 'Opens the borrower''s conversation about one of their applications with the broker or assigned bank officer).
-        Idempotent: an existing conversation is returned.'
+      description: 'Opens a conversation about a loan application. A borrower talks to the broker or (`withOfficer`) the assigned
+        bank officer. The broker and the bank officer assigned to the application talk to each other (`kind: staff`; the borrower
+        is not a participant). Idempotent: an existing conversation is returned.'
       operationId: open_conversation_api_v1_conversations_post
       security:
       - HTTPBearer: []
@@ -438,6 +439,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConversationResponse'
+        '403':
+          detail: Broker or bank officer not assigned to the application
+          description: Forbidden
         '404':
           detail: Loan application not found
           description: Not Found
@@ -1426,13 +1430,20 @@ components:
         withOfficer:
           type: boolean
           title: Withofficer
-          description: '`true` to talk to the assigned bank officer; `false` (default) to talk to the broker'
+          description: 'Borrowers only: `true` to talk to the assigned bank officer; `false` (default) to talk to the broker.
+            Ignored for brokers and bank officers, who always talk to each other'
           default: false
       type: object
       required:
       - loanApplicationId
       title: ConversationCreateBody
-      description: Body of `POST /api/v1/conversations` (borrower only).
+      description: Body of `POST /api/v1/conversations`.
+    ConversationKind:
+      type: string
+      enum:
+      - borrower
+      - staff
+      title: ConversationKind
     ConversationResponse:
       properties:
         id:
@@ -1441,6 +1452,11 @@ components:
         loanApplicationId:
           type: string
           title: Loanapplicationid
+        kind:
+          $ref: '#/components/schemas/ConversationKind'
+          description: '`borrower`: with the borrower; `staff`: between the broker and the bank officer (the borrower is not
+            a participant)'
+          default: borrower
         interlocutor:
           anyOf:
           - $ref: '#/components/schemas/OtherParticipant'

@@ -16,6 +16,14 @@ class NoStaffAssignedError(HTTPException):
         )
 
 
+class StaffConversationUnavailableError(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(
+            status.HTTP_409_CONFLICT,
+            "The broker and the bank officer can message each other once both are assigned to this application",
+        )
+
+
 class EmptyMessageError(HTTPException):
     def __init__(self) -> None:
         super().__init__(

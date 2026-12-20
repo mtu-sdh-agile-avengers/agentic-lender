@@ -655,6 +655,10 @@ classDiagram
 One conversation between retail borrower and mortgage broker and/or underwriting bank officer per loan application. Created by AL-Core
 with the first message (`POST /api/v1/conversations`).
 
+The mortgage broker and the underwriting bank officer assigned to an application also have their own conversation
+(`kind: staff`, opened by either of them), which the borrower is not part of. If either of them changes, the new pair
+gets a new conversation.
+
 ```mermaid
 classDiagram
   class conversations {
