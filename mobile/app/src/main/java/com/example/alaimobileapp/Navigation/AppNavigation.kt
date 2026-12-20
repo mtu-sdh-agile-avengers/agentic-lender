@@ -6,30 +6,34 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.alaimobileapp.AdditionalFunctions.BrokerContactScreen
 import com.example.alaimobileapp.AdditionalFunctions.MakeReviewScreen
 import com.example.alaimobileapp.AdditionalFunctions.PaymentScreen
 import com.example.alaimobileapp.AdditionalFunctions.SupportScreen
 import com.example.alaimobileapp.Data.AppContainer
+import com.example.alaimobileapp.Data.PaymentKind
 import com.example.alaimobileapp.HomeScreen.HomeScreenApplication
 import com.example.alaimobileapp.HomeScreen.HomeScreenNoApplication
 import com.example.alaimobileapp.HomeScreen.MoreScreen
@@ -40,12 +44,16 @@ import com.example.alaimobileapp.LoanAndCheckers.StatusScreen
 import com.example.alaimobileapp.LoginRegister.Login
 import com.example.alaimobileapp.LoginRegister.LoginRegister
 import com.example.alaimobileapp.LoginRegister.Register
+import com.example.alaimobileapp.R
+
+/** The fee to select is optional: plain "MakePayment" opens this route too. */
+private const val PAYMENT_ROUTE = "MakePayment?kind={kind}"
 
 private val AUTH_ROUTES = setOf("LoginRegister", "Login", "Register")
 
 private data class BottomItem(
     val label: String,
-    val icon: ImageVector,
+    val icon: @Composable () -> Painter,
     val target: String,
     val routes: Set<String>
 )
@@ -65,14 +73,14 @@ fun AppNavigation() {
     val showBar = route != null && route !in AUTH_ROUTES && !imeVisible
 
     val items = listOf(
-        BottomItem("Home", Icons.Default.Home, homeRoute,
+        BottomItem("Home", { rememberVectorPainter(Icons.Default.Home) }, homeRoute,
             setOf("HomeScreenNoApplication", "HomeScreenWithApplication")),
-        BottomItem("Application", Icons.Default.Edit, applicationRoute,
-            setOf("LoanApplication", "Status", "BorrowAmountEstimator")),
-        BottomItem("Broker", Icons.Default.Email, "BrokerContact",
+        BottomItem("Application", { painterResource(R.drawable.ic_description) }, applicationRoute,
+            setOf("LoanApplication", "Status", "BorrowAmountEstimator", "PropertyPriceChecker")),
+        BottomItem("Broker", { painterResource(R.drawable.ic_chat) }, "BrokerContact",
             setOf("BrokerContact")),
-        BottomItem("More", Icons.Default.Menu, "More",
-            setOf("More", "MakePayment", "MakeReview", "Support", "PropertyPriceChecker"))
+        BottomItem("More", { rememberVectorPainter(Icons.Default.Menu) }, "More",
+            setOf("More", PAYMENT_ROUTE, "MakeReview", "Support"))
     )
 
     Scaffold(
@@ -90,8 +98,12 @@ fun AppNavigation() {
                                     }
                                 }
                             },
-                            icon = { Icon(item.icon, contentDescription = item.label) },
-                            label = { Text(item.label) }
+                            icon = { Icon(item.icon(), contentDescription = item.label) },
+                            label = { Text(item.label) },
+                            // The default (secondary) is too dark to read in dark mode
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
                         )
                     }
                 }
@@ -116,7 +128,9 @@ fun AppNavigation() {
             composable("LoanApplication") { LoanApplicationScreen(navController) }
             composable("Status") { StatusScreen(navController) }
             composable("BrokerContact") { BrokerContactScreen(navController) }
-            composable("MakePayment") { PaymentScreen(navController) }
+            composable(PAYMENT_ROUTE, arguments = listOf(navArgument("kind") { nullable = true })) { entry ->
+                PaymentScreen(navController, entry.arguments?.getString("kind")?.let(PaymentKind::fromApi))
+            }
             composable("MakeReview") { MakeReviewScreen(navController) }
             composable("Support") { SupportScreen(navController) }
             composable("More") { MoreScreen(navController) }

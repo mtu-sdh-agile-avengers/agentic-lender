@@ -13,6 +13,7 @@ import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +25,8 @@ interface AuthRepository {
     val currentUser: StateFlow<AppUser?>
     suspend fun signIn(email: String, password: String): Result<AppUser>
     suspend fun register(name: String, email: String, password: String): Result<AppUser>
-    suspend fun signInWithGoogle(): Result<AppUser>
+    /** [idToken] comes from Google's account picker (GoogleSignIn.idToken). */
+    suspend fun signInWithGoogle(idToken: String): Result<AppUser>
     fun signOut()
 }
 
@@ -59,8 +61,15 @@ class AuthViewRepository(
         profile
     }
 
-    override suspend fun signInWithGoogle(): Result<AppUser> =
-        Result.failure(Exception("Google sign-in isn't available yet. Please use email and password."))
+    // First Google sign-in creates the borrower profile (with the Google account's name), like register
+    override suspend fun signInWithGoogle(idToken: String): Result<AppUser> = authenticate {
+        val user = try {
+            auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await().user
+        } catch (_: FirebaseAuthUserCollisionException) {
+            throw AuthFailure("This email already has an account. Log in with your email and password.")
+        } ?: throw AuthFailure("Google sign-in failed. Please try again.")
+        loadOrCreateProfile(user)
+    }
 
     override fun signOut() {
         auth.signOut()

@@ -1,5 +1,6 @@
 package com.example.alaimobileapp.LoginRegister
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.alaimobileapp.Data.AppContainer
@@ -42,8 +43,10 @@ class AuthViewModel : ViewModel() {
         launchAuth({ repo.register(name, email, password) }, onSuccess)
     }
 
-    fun googleSignIn(onSuccess: () -> Unit) {
-        launchAuth({ repo.signInWithGoogle() }, onSuccess)
+    /** [context] must be the Activity: Google's account picker opens over it. */
+    fun googleSignIn(context: Context, onSuccess: () -> Unit) {
+        if (_state.value.loading) return
+        launchAuth({ GoogleSignIn.idToken(context).fold({ repo.signInWithGoogle(it) }, { Result.failure(it) }) }, onSuccess)
     }
 
     fun clearError() {
@@ -65,7 +68,10 @@ class AuthViewModel : ViewModel() {
                 _state.value = AuthUiState()
                 onSuccess()
             } else {
-                _state.value = AuthUiState(error = result.exceptionOrNull()?.message ?: "Something went wrong.")
+                val error = result.exceptionOrNull()
+                // Closing Google's account picker is not an error
+                _state.value = if (error is GoogleSignIn.Cancelled) AuthUiState()
+                else AuthUiState(error = error?.message ?: "Something went wrong.")
             }
         }
     }

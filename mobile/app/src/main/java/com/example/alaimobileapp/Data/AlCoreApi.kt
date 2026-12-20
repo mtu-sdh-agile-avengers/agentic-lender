@@ -89,7 +89,7 @@ class AlCoreApi(
         return all
     }
 
-    /** GET /api/v1/loan-applications/{id} */
+    /** GET /api/v1/loan-applications/{id}: one application, with a summary of its latest AI assessment. */
     suspend fun getLoanApplication(idToken: String, id: String): LoanApplicationData =
         call(idToken, Request.Builder().url("$baseUrl/api/v1/loan-applications/$id").get()) {
             loanApplicationFromJson(JSONObject(it))
@@ -173,7 +173,227 @@ class AlCoreApi(
                     conditions = List(conditions.length()) { conditions.getString(it) }
                 )
             },
-            createdAt = parseTime(json.getString("createdAt"))
+            createdAt = parseTime(json.getString("createdAt")),
+            brokerId = json.optStringOrNull("brokerId"),
+            bankOfficerId = json.optStringOrNull("bankOfficerId"),
+            assessmentId = json.optStringOrNull("assessmentId"),
+            // Only in the single application's response, not in the list
+            approvalChancePercent = json.optJSONObject("latestAssessment")
+                ?.optDouble("approvalChancePercent")?.takeIf { it.isFinite() }
+        )
+    }
+
+    // ---------- Conversations (broker chat) ----------
+
+    /**
+     * POST /api/v1/conversations: opens the conversation about an application with its broker
+     * (or bank officer). Idempotent: the existing one is returned. 409 = nobody assigned yet.
+     */
+    suspend fun openConversation(idToken: String, loanApplicationId: String, withOfficer: Boolean): Conversation {
+        val body = JSONObject()
+            .put("loanApplicationId", loanApplicationId)
+            .put("withOfficer", withOfficer)
+            .toString().toRequestBody(JSON)
+        return call(
+            idToken,
+            Request.Builder().url("$baseUrl/api/v1/conversations").post(body),
+            mapOf(
+                404 to "That application could not be found.",
+                409 to (if (withOfficer) "No bank officer" else "No broker") + " has been assigned to this application yet."
+            )
+        ) { conversationFromJson(JSONObject(it)) }
+    }
+
+    /** GET /api/v1/conversations: the inbox, most recent first (has the other person's name). */
+    suspend fun listConversations(idToken: String): List<Conversation> =
+        call(idToken, Request.Builder().url("$baseUrl/api/v1/conversations?limit=100").get()) { text ->
+            val items = JSONArray(text)
+            List(items.length()) { conversationFromJson(items.getJSONObject(it)) }
+        }
+
+    /** GET /api/v1/conversations/{id}/messages: the latest messages, oldest first; marks them read. */
+    suspend fun listMessages(idToken: String, conversationId: String): List<ChatMessage> =
+        call(
+            idToken,
+            Request.Builder().url("$baseUrl/api/v1/conversations/$conversationId/messages?limit=100").get(),
+            CONVERSATION_MESSAGES
+        ) { text ->
+            val items = JSONArray(text)
+            List(items.length()) { messageFromJson(items.getJSONObject(it)) }
+        }
+
+    /** POST /api/v1/conversations/{id}/messages */
+    suspend fun sendMessage(idToken: String, conversationId: String, text: String): ChatMessage {
+        val body = JSONObject().put("text", text).toString().toRequestBody(JSON)
+        return call(
+            idToken,
+            Request.Builder().url("$baseUrl/api/v1/conversations/$conversationId/messages").post(body),
+            CONVERSATION_MESSAGES
+        ) { messageFromJson(JSONObject(it)) }
+    }
+
+    private fun conversationFromJson(json: JSONObject): Conversation {
+        val other = json.optJSONObject("interlocutor")
+        return Conversation(
+            id = json.getString("id"),
+            loanApplicationId = json.getString("loanApplicationId"),
+            interlocutorName = other?.optStringOrNull("fullName"),
+            interlocutorRole = other?.optStringOrNull("role")
+        )
+    }
+
+    private fun messageFromJson(json: JSONObject) = ChatMessage(
+        id = json.getString("id"),
+        text = json.getString("text"),
+        fromUser = json.optBoolean("mine"),
+        timestamp = parseTime(json.getString("createdAt"))
+    )
+
+    // ---------- Support tickets & reviews ----------
+
+    /** POST /api/v1/support-tickets. [loanApplicationId] only for the loan_application category. */
+    suspend fun submitSupportTicket(
+        idToken: String,
+        category: String,
+        description: String,
+        loanApplicationId: String?
+    ): SupportTicketResponse {
+        val body = JSONObject()
+            .put("category", category)
+            .put("description", description)
+            .put("loanApplicationId", loanApplicationId ?: JSONObject.NULL)
+            .toString().toRequestBody(JSON)
+        return call(
+            idToken,
+            Request.Builder().url("$baseUrl/api/v1/support-tickets").post(body),
+            mapOf(404 to "That application could not be found.")
+        ) {
+            val json = JSONObject(it)
+            SupportTicketResponse(
+                id = json.getString("supportTicketId"),
+                status = json.optString("status", "open"),
+                createdAt = parseTime(json.getString("createdAt"))
+            )
+        }
+    }
+
+    /** POST /api/v1/reviews: a 1–5 star rating with an optional comment. */
+    suspend fun submitReview(idToken: String, rating: Int, comment: String?): Review {
+        val body = JSONObject()
+            .put("rating", rating)
+            .put("comment", comment ?: JSONObject.NULL)
+            .toString().toRequestBody(JSON)
+        return call(idToken, Request.Builder().url("$baseUrl/api/v1/reviews").post(body)) {
+            val json = JSONObject(it)
+            Review(
+                id = json.getString("reviewId"),
+                rating = json.getInt("rating"),
+                comment = json.optStringOrNull("comment"),
+                createdAt = parseTime(json.getString("createdAt"))
+            )
+        }
+    }
+
+    // ---------- Payments (Stripe sandbox) ----------
+
+    /**
+     * POST /api/v1/payments: starts paying a fee. AL-Core sets the amount and creates a Stripe
+     * PaymentIntent; an unpaid payment of the same fee is reused, so retrying never charges twice.
+     */
+    suspend fun startPayment(idToken: String, loanApplicationId: String, kind: PaymentKind): PaymentCheckout {
+        val body = JSONObject()
+            .put("loanApplicationId", loanApplicationId)
+            .put("feeType", kind.apiValue)
+            .toString().toRequestBody(JSON)
+        return call(idToken, Request.Builder().url("$baseUrl/api/v1/payments").post(body), PAYMENT_MESSAGES) {
+            val json = JSONObject(it)
+            val stripe = json.getJSONObject("stripe")
+            PaymentCheckout(
+                payment = paymentFromJson(json.getJSONObject("payment")),
+                publishableKey = stripe.getString("publishableKey"),
+                clientSecret = stripe.getString("paymentIntentClientSecret"),
+                merchantDisplayName = stripe.optString("merchantDisplayName", "Agentic Lender")
+            )
+        }
+    }
+
+    /** GET /api/v1/payments: the borrower's payments, newest first (every page). */
+    suspend fun listPayments(idToken: String): List<PaymentRecord> {
+        val all = mutableListOf<PaymentRecord>()
+        var page = 1
+        while (page <= MAX_PAGES) {
+            val url = "$baseUrl/api/v1/payments?page=$page&pageSize=$PAGE_SIZE"
+            val json = call(idToken, Request.Builder().url(url).get(), PAYMENT_MESSAGES) { JSONObject(it) }
+            val items = json.getJSONArray("items")
+            for (i in 0 until items.length()) paymentFromJsonOrNull(items.getJSONObject(i))?.let { all += it }
+            if (!json.optBoolean("hasNext")) break
+            page++
+        }
+        return all
+    }
+
+    /** GET /api/v1/payments/{id}: polled after the payment sheet closes, until it is no longer pending. */
+    suspend fun getPayment(idToken: String, paymentId: String): PaymentRecord =
+        call(idToken, Request.Builder().url("$baseUrl/api/v1/payments/$paymentId").get(), PAYMENT_MESSAGES) {
+            paymentFromJson(JSONObject(it))
+        }
+
+    private fun paymentFromJson(json: JSONObject): PaymentRecord =
+        paymentFromJsonOrNull(json) ?: throw JSONException("unknown feeType ${json.optString("feeType")}")
+
+    /** Null for a fee type this version of the app does not know. */
+    private fun paymentFromJsonOrNull(json: JSONObject): PaymentRecord? {
+        val kind = PaymentKind.fromApi(json.getString("feeType")) ?: return null
+        return PaymentRecord(
+            id = json.getString("paymentId"),
+            loanApplicationId = json.getString("loanApplicationId"),
+            kind = kind,
+            amountEur = json.getDouble("amount"),
+            status = PaymentStatus.fromApi(json.getString("status")),
+            cardBrand = json.optStringOrNull("cardBrand"),
+            cardLast4 = json.optStringOrNull("cardLast4"),
+            receiptUrl = json.optStringOrNull("receiptUrl"),
+            failureReason = json.optStringOrNull("failureReason"),
+            createdAt = parseTime(json.getString("createdAt")),
+            paidAt = json.optStringOrNull("paidAt")?.let(::parseTime)
+        )
+    }
+
+    /** What AL-Core returns for a new ticket (the rest is what the app sent). */
+    data class SupportTicketResponse(val id: String, val status: String, val createdAt: Long)
+
+    // ---------- Valuation (AI model) ----------
+
+    /** POST /api/v1/valuations: the AI model's estimate; with an asking price, how it compares. */
+    suspend fun estimateValue(idToken: String, spec: PropertySpec): ValuationResult {
+        val body = JSONObject()
+            .put("county", spec.county)
+            .put("floorAreaM2", spec.sqm)
+            .put("bedrooms", spec.bedrooms)
+            .put("bathrooms", spec.bathrooms)
+            .put("propertyType", spec.type.apiValue)
+        spec.ber?.let { body.put("ber", it.name) }
+        spec.askingPrice?.takeIf { it > 0 }?.let { body.put("askingPrice", it) }
+        return call(
+            idToken,
+            Request.Builder().url("$baseUrl/api/v1/valuations").post(body.toString().toRequestBody(JSON)),
+            VALUATION_MESSAGES
+        ) { valuationFromJson(JSONObject(it), spec.sqm) }
+    }
+
+    private fun valuationFromJson(json: JSONObject, sqm: Double): ValuationResult {
+        val estimate = json.getDouble("estimate")
+        val range = json.getJSONObject("range")
+        val comparison = json.optJSONObject("comparison")
+        val gap = comparison?.getDouble("gapPercent")
+        return ValuationResult(
+            estimate = estimate,
+            low = range.getDouble("low"),
+            high = range.getDouble("high"),
+            pricePerSqm = if (sqm > 0) estimate / sqm else 0.0,
+            verdict = gap?.let { priceVerdict(it, comparison.optBoolean("overvalued")) },
+            differencePct = gap,
+            disclaimer = json.optStringOrNull("disclaimer") ?: "An estimate from the AI model, not a formal valuation."
         )
     }
 
@@ -222,6 +442,20 @@ class AlCoreApi(
         val USER_MESSAGES = mapOf(
             404 to "No profile exists for this account yet.",
             409 to "A profile for this account already exists."
+        )
+
+        val CONVERSATION_MESSAGES = mapOf(404 to "This conversation could not be found.")
+
+        val VALUATION_MESSAGES = mapOf(
+            503 to "The valuation model isn't available right now. Please try again in a moment.",
+            502 to "The valuation model isn't available right now. Please try again in a moment."
+        )
+
+        val PAYMENT_MESSAGES = mapOf(
+            404 to "That application or payment could not be found.",
+            409 to "This fee is already paid, or the application is closed.",
+            502 to "Stripe could not start the payment. Please try again.",
+            503 to "Payments are not set up on the server yet (no Stripe sandbox keys)."
         )
 
         val defaultClient: OkHttpClient = OkHttpClient.Builder()

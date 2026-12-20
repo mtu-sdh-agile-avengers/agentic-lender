@@ -3,13 +3,12 @@ package com.example.alaimobileapp.Common
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +39,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
@@ -117,7 +119,8 @@ fun <T> DropdownField(
     selected: T?,
     optionLabel: (T) -> String,
     onSelected: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    error: String? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier.fillMaxWidth()) {
@@ -127,13 +130,16 @@ fun <T> DropdownField(
             readOnly = true,
             label = { Text(label) },
             trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
+            isError = error != null,
+            supportingText = error?.let { { Text(it) } },
             modifier = Modifier.fillMaxWidth()
         )
 
         Box(
             Modifier
                 .matchParentSize()
-                .clickable { expanded = true }
+                .clickable(role = Role.DropdownList) { expanded = true }
+                .semantics { contentDescription = label }
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
@@ -221,8 +227,8 @@ enum class StageState {
     STOPPED
 }
 
-/** One row of the stage tracker: a label, a note on the right (date, "In progress"...) and its state. */
-data class Stage(val label: String, val note: String, val state: StageState)
+/** One row of the stage tracker: a label, a note on the right (date, "Now"...), its state and an optional second line. */
+data class Stage(val label: String, val note: String, val state: StageState, val detail: String? = null)
 
 /**
  * Vertical stage tracker (as in the wireframe): done stages get a tick, the current one
@@ -234,7 +240,8 @@ fun StageTracker(stages: List<Stage>, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         stages.forEachIndexed { index, stage ->
             val state = stage.state
-            Row(Modifier.fillMaxWidth().height(StageRowHeight)) {
+            val last = index == stages.lastIndex
+            Row(Modifier.fillMaxWidth().heightIn(min = if (last) 32.dp else 60.dp).height(IntrinsicSize.Min)) {
                 Column(Modifier.width(32.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Surface(
                         shape = CircleShape,
@@ -284,52 +291,30 @@ fun StageTracker(stages: List<Stage>, modifier: Modifier = Modifier) {
                 }
                 Spacer(Modifier.width(16.dp))
                 Row(
-                    Modifier.weight(1f).padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    Modifier.weight(1f).padding(top = 6.dp, bottom = if (last) 0.dp else 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        stage.label,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = if (state == StageState.SKIPPED) TextDecoration.LineThrough else null,
-                        color = when (state) {
-                            StageState.ACTIVE -> colors.primary
-                            StageState.STOPPED -> colors.error
-                            StageState.PENDING, StageState.SKIPPED -> colors.onSurfaceVariant
-                            else -> colors.onSurface
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stage.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = if (state == StageState.SKIPPED) TextDecoration.LineThrough else null,
+                            color = when (state) {
+                                StageState.ACTIVE -> colors.onSecondaryContainer
+                                StageState.STOPPED -> colors.error
+                                StageState.PENDING, StageState.SKIPPED -> colors.onSurfaceVariant
+                                else -> colors.onSurface
+                            }
+                        )
+                        stage.detail?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
-                    )
-                    Text(stage.note, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    }
+                    if (state == StageState.ACTIVE) Pill(stage.note)
+                    else Text(stage.note, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                 }
             }
-        }
-    }
-}
-
-private val StageRowHeight = 64.dp
-
-/** Pill in the application picker; the selected one is tinted like the wireframe. */
-@Composable
-fun ApplicationChip(name: String, caption: String, selected: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    OutlinedCard(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.small,
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = if (selected) colors.secondaryContainer else colors.surfaceContainerLowest
-        ),
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.primaryContainer),
-        modifier = Modifier.widthIn(min = 140.dp, max = 220.dp)
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text(
-                name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            Text(caption, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
     }
 }

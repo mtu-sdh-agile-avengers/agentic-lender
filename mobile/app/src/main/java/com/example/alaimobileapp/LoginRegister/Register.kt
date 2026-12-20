@@ -2,10 +2,8 @@ package com.example.alaimobileapp.LoginRegister
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,12 +21,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import com.example.alaimobileapp.Common.BackArrow
 import com.example.alaimobileapp.Common.ErrorText
+import com.example.alaimobileapp.Common.PasswordField
 import com.example.alaimobileapp.Common.ScreenHeader
 
 @Composable
@@ -38,24 +40,26 @@ fun Register(navController: NavHostController, viewModel: AuthViewModel = viewMo
     var password by rememberSaveable { mutableStateOf("") }
     var confirm by rememberSaveable { mutableStateOf("") }
     val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
     val onSuccess = { goHomeAfterAuth(navController) }
+    val longEnough = password.length >= AuthValidation.MIN_PASSWORD
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Spacer(Modifier.height(32.dp))
-        ScreenHeader("Create account", "It only takes a minute", Modifier.fillMaxWidth())
+        BackArrow { navController.popBackStack() }
+        ScreenHeader("Create account", "It only takes a minute", Modifier.padding(bottom = 8.dp))
 
         OutlinedTextField(
             value = fullName,
             onValueChange = { fullName = it; viewModel.clearError() },
             label = { Text("Full name") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
@@ -63,27 +67,15 @@ fun Register(navController: NavHostController, viewModel: AuthViewModel = viewMo
             onValueChange = { email = it; viewModel.clearError() },
             label = { Text("Email") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth()
         )
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it; viewModel.clearError() },
-            label = { Text("Password (min 6 characters)") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth()
+        PasswordField(
+            "Password", password, { password = it; viewModel.clearError() },
+            supportingText = "At least ${AuthValidation.MIN_PASSWORD} characters" + if (longEnough) " ✓" else "",
+            imeAction = ImeAction.Next
         )
-        OutlinedTextField(
-            value = confirm,
-            onValueChange = { confirm = it; viewModel.clearError() },
-            label = { Text("Confirm password") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth()
-        )
+        PasswordField("Confirm password", confirm, { confirm = it; viewModel.clearError() })
 
         ErrorText(state.error, Modifier.fillMaxWidth())
 
@@ -92,19 +84,19 @@ fun Register(navController: NavHostController, viewModel: AuthViewModel = viewMo
             enabled = !state.loading,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (state.loading) "Creating account..." else "Register")
+            Text(if (state.loading) "Creating account..." else "Create account")
         }
-
+        OrDivider()
         OutlinedButton(
-            onClick = { viewModel.googleSignIn(onSuccess) },
+            onClick = { viewModel.googleSignIn(context, onSuccess) },
             enabled = !state.loading,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Sign up with Google")
         }
 
-        TextButton(onClick = { navController.navigate("Login") }) {
-            Text("Already have an account? Login")
+        TextButton(onClick = { navController.navigate("Login") }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text("Have an account? Log in")
         }
     }
 }

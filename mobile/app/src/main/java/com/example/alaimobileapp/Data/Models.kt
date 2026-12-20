@@ -1,21 +1,32 @@
 package com.example.alaimobileapp.Data
 
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /** Signed-in user. Comes from AL-Core (GET /api/v1/users/me); role is e.g. "retail_borrower". */
 data class AppUser(val uid: String, val name: String, val email: String, val role: String? = null)
 
-enum class PaymentKind(val title: String, val description: String, val amountEur: Double) {
+/**
+ * Fees a borrower can pay for an application. [apiValue] is AL-Core's `feeType`.
+ * AL-Core sets the amount charged; [amountEur] is the same figure, shown before paying.
+ */
+enum class PaymentKind(val title: String, val description: String, val amountEur: Double, val apiValue: String) {
     VERIFICATION_FEE(
         "Application verification fee",
-        "One-off fee to verify your income, debts and deposit.",
-        49.0
+        "Standard charge for reviewing your application.",
+        49.0,
+        "application_verification"
     ),
     FAST_TRACK(
         "Fast-track appraisal",
         "Priority property appraisal so your application reaches review sooner.",
-        149.0
-    )
+        149.0,
+        "appraisal_processing"
+    );
+
+    companion object {
+        fun fromApi(value: String): PaymentKind? = entries.firstOrNull { it.apiValue == value }
+    }
 }
 
 // ---------- Loan applications (AL-Core /api/v1/loan-applications) ----------
@@ -63,6 +74,9 @@ data class NewLoanApplication(
     val property: PropertySpec
 )
 
+/** Submitted, AI assessment, underwriter approval, funded. */
+const val STAGE_COUNT = 4
+
 /**
  * One of the borrower's loan applications, as returned by AL-Core.
  * loanAmount, ltv (in %), status and riskTier come from the server; DTI and the monthly
@@ -86,7 +100,15 @@ data class LoanApplicationData(
     val riskTier: RiskTier?,
     val decision: UnderwritingDecision?,
     val createdAt: Long,
-    // Payments are still fake and kept on the phone only
+    /** Set once a broker has claimed the application; the borrower can message them from then on. */
+    val brokerId: String? = null,
+    /** Set once a bank officer is assigned. */
+    val bankOfficerId: String? = null,
+    /** The latest AI assessment, if one was started. */
+    val assessmentId: String? = null,
+    /** The AI's approval chance in %. AL-Core's list leaves it out; only the single application has it. */
+    val approvalChancePercent: Double? = null,
+    // Fees paid for this application (from AL-Core's payment history)
     val verificationFeePaid: Boolean = false,
     val fastTrackPaid: Boolean = false
 ) {
@@ -134,8 +156,33 @@ data class LoanApplicationData(
             LoanStatus.CLOSED -> "Note closed"
         }
 
-    /** "High" / "Medium" / "Low" once the AI has assessed it, otherwise null. */
-    val approvalLikelihood: String? get() = riskTier?.approvalLikelihood
+    /** "94% · High" once the AI has assessed it ("High" until the percentage is loaded), otherwise null. */
+    val approvalLikelihood: String?
+        get() = riskTier?.let { tier ->
+            approvalChancePercent?.let { "${it.roundToInt()}% · ${tier.approvalLikelihood}" } ?: tier.approvalLikelihood
+        }
+
+    /** Stages finished, out of [STAGE_COUNT]; null once closed. */
+    val stagesDone: Int? get() = if (status == LoanStatus.CLOSED) null else status.ordinal + 1
+
+    /** Where it is now, e.g. "Step 3 of 4 · Underwriter review". */
+    val stepLabel: String
+        get() = when (status) {
+            LoanStatus.APPLIED -> "Step 2 of $STAGE_COUNT · AI assessment"
+            LoanStatus.AI_DELIBERATED -> "Step 3 of $STAGE_COUNT · Underwriter review"
+            LoanStatus.UNDERWRITER_APPROVED -> "Step 4 of $STAGE_COUNT · Funding"
+            LoanStatus.FUNDED, LoanStatus.CLOSED -> statusTitle
+        }
+
+    /** What is happening now, for the banner on Home; null when nothing more will. */
+    val nextStep: String?
+        get() = when (status) {
+            LoanStatus.APPLIED ->
+                if (brokerId == null) "A broker will pick up $displayName soon" else "$displayName is waiting for its AI assessment"
+            LoanStatus.AI_DELIBERATED -> "An underwriter is reviewing $displayName"
+            LoanStatus.UNDERWRITER_APPROVED -> "$displayName is approved and waiting for funding"
+            LoanStatus.FUNDED, LoanStatus.CLOSED -> null
+        }
 
     fun changedAt(stage: LoanStatus): Long? = statusHistory.lastOrNull { it.status == stage }?.changedAt
 
@@ -143,6 +190,12 @@ data class LoanApplicationData(
         PaymentKind.VERIFICATION_FEE -> verificationFeePaid
         PaymentKind.FAST_TRACK -> fastTrackPaid
     }
+
+    /** The application fee comes first: until it is paid, nothing else can be paid. */
+    fun needsApplicationFeeFirst(kind: PaymentKind): Boolean =
+        kind != PaymentKind.VERIFICATION_FEE && !hasPaid(kind) && !verificationFeePaid
+
+    fun canPay(kind: PaymentKind): Boolean = isOpen && !hasPaid(kind) && !needsApplicationFeeFirst(kind)
 }
 
 data class LoanAssessment(
@@ -266,19 +319,18 @@ object LoanCalculator {
 
 
 /**
- * Dwelling types AL-Core and the valuation model accept. apiValue = the API's spelling;
- * factor is only used by the stand-in valuation (FakeValuationService).
+ * Dwelling types AL-Core and the valuation model accept. apiValue = the API's spelling.
  */
-enum class PropertyType(val label: String, val apiValue: String, val factor: Double) {
-    APARTMENT("Apartment", "Apartment", 0.95),
-    STUDIO("Studio", "Studio", 0.90),
-    DUPLEX("Duplex", "Duplex", 0.96),
-    TERRACED("Terraced house", "Terrace", 0.97),
-    END_OF_TERRACE("End-of-terrace house", "End of Terrace", 0.98),
-    TOWNHOUSE("Townhouse", "Townhouse", 0.99),
-    SEMI_DETACHED("Semi-detached house", "Semi-D", 1.00),
-    DETACHED("Detached house", "Detached", 1.12),
-    BUNGALOW("Bungalow", "Bungalow", 1.05);
+enum class PropertyType(val label: String, val apiValue: String) {
+    APARTMENT("Apartment", "Apartment"),
+    STUDIO("Studio", "Studio"),
+    DUPLEX("Duplex", "Duplex"),
+    TERRACED("Terraced house", "Terrace"),
+    END_OF_TERRACE("End-of-terrace house", "End of Terrace"),
+    TOWNHOUSE("Townhouse", "Townhouse"),
+    SEMI_DETACHED("Semi-detached house", "Semi-D"),
+    DETACHED("Detached house", "Detached"),
+    BUNGALOW("Bungalow", "Bungalow");
 
     companion object {
         fun fromApi(value: String): PropertyType = entries.firstOrNull { it.apiValue == value } ?: SEMI_DETACHED
@@ -286,13 +338,13 @@ enum class PropertyType(val label: String, val apiValue: String, val factor: Dou
 }
 
 /** The 15 Irish BER grades; the name is the API's spelling. */
-enum class BerRating(val label: String, val factor: Double) {
-    A1("A1", 1.08), A2("A2", 1.06), A3("A3", 1.04),
-    B1("B1", 1.02), B2("B2", 1.01), B3("B3", 1.00),
-    C1("C1", 0.99), C2("C2", 0.98), C3("C3", 0.97),
-    D1("D1", 0.95), D2("D2", 0.94),
-    E1("E1", 0.92), E2("E2", 0.91),
-    F("F", 0.89), G("G", 0.87);
+enum class BerRating(val label: String) {
+    A1("A1"), A2("A2"), A3("A3"),
+    B1("B1"), B2("B2"), B3("B3"),
+    C1("C1"), C2("C2"), C3("C3"),
+    D1("D1"), D2("D2"),
+    E1("E1"), E2("E2"),
+    F("F"), G("G");
 
     companion object {
         fun fromApi(value: String?): BerRating? = entries.firstOrNull { it.name == value }
@@ -332,83 +384,177 @@ enum class PriceVerdict(val label: String) {
     OVERPRICED("Looks overpriced")
 }
 
+/** The AI valuation model's answer (AL-Core POST /api/v1/valuations). */
 data class ValuationResult(
     val estimate: Double,
     val low: Double,
     val high: Double,
     val pricePerSqm: Double,
     val verdict: PriceVerdict?,
-    val differencePct: Double?
+    /** How far the asking price is from the estimate, in %; positive = above. */
+    val differencePct: Double?,
+    val disclaimer: String
 )
 
-object Counties {
-    val perSqm: Map<String, Double> = mapOf(
-        "Carlow" to 2600.0, "Cavan" to 2000.0, "Clare" to 2700.0, "Cork" to 3600.0,
-        "Donegal" to 2000.0, "Dublin" to 5500.0, "Galway" to 3500.0, "Kerry" to 2700.0,
-        "Kildare" to 3800.0, "Kilkenny" to 2900.0, "Laois" to 2500.0, "Leitrim" to 1800.0,
-        "Limerick" to 3000.0, "Longford" to 1800.0, "Louth" to 3000.0, "Mayo" to 2100.0,
-        "Meath" to 3500.0, "Monaghan" to 2000.0, "Offaly" to 2300.0, "Roscommon" to 1900.0,
-        "Sligo" to 2300.0, "Tipperary" to 2300.0, "Waterford" to 2800.0, "Westmeath" to 2600.0,
-        "Wexford" to 2700.0, "Wicklow" to 4200.0
-    )
-    val names: List<String> = perSqm.keys.sorted()
+/** More than this % below the estimate counts as good value. */
+const val GOOD_VALUE_BELOW_PCT = 5.0
+
+/**
+ * [overvalued] is the API's verdict (more than 10% above the estimate, the rule the AI assessment
+ * uses too); the app only adds "good value" for a price well below it.
+ */
+fun priceVerdict(gapPercent: Double, overvalued: Boolean): PriceVerdict = when {
+    overvalued -> PriceVerdict.OVERPRICED
+    gapPercent < -GOOD_VALUE_BELOW_PCT -> PriceVerdict.GOOD_VALUE
+    else -> PriceVerdict.FAIR
 }
 
-// ---------- Broker chat ----------
+/** The 26 counties AL-Core and the valuation model accept (AL-Core's County enum). */
+object Counties {
+    val names: List<String> = listOf(
+        "Carlow", "Cavan", "Clare", "Cork", "Donegal", "Dublin", "Galway", "Kerry", "Kildare", "Kilkenny",
+        "Laois", "Leitrim", "Limerick", "Longford", "Louth", "Mayo", "Meath", "Monaghan", "Offaly",
+        "Roscommon", "Sligo", "Tipperary", "Waterford", "Westmeath", "Wexford", "Wicklow"
+    )
+}
 
-data class Broker(val name: String, val title: String)
+// ---------- Broker chat (AL-Core /api/v1/conversations) ----------
 
-data class ChatMessage(val id: Long, val text: String, val fromUser: Boolean, val timestamp: Long)
+/** Roles AL-Core gives staff; used for the chat header. */
+object StaffRole {
+    const val BROKER = "mortgage_broker"
+    const val BANK_OFFICER = "underwriting_bank_officer"
+
+    fun title(role: String?, withOfficer: Boolean): String = when (role) {
+        BROKER -> "Mortgage broker"
+        BANK_OFFICER -> "Bank officer"
+        else -> if (withOfficer) "Bank officer" else "Mortgage broker"
+    }
+}
+
+/** A borrower's conversation about one application, with its broker or bank officer. */
+data class Conversation(
+    val id: String,
+    val loanApplicationId: String,
+    /** The broker's / officer's name, when their profile has one. */
+    val interlocutorName: String?,
+    val interlocutorRole: String?
+)
+
+data class ChatMessage(
+    val id: String,
+    val text: String,
+    val fromUser: Boolean,
+    val timestamp: Long
+)
+
+/** Longest message AL-Core accepts. */
+const val MAX_CHAT_MESSAGE_LENGTH = 2000
 
 // ---------- Payments ----------
 
-data class PaymentCard(val number: String, val expiry: String, val cvc: String, val holder: String)
+/** AL-Core's payment statuses; only Stripe's webhook moves a payment past PENDING. */
+enum class PaymentStatus(val apiValue: String, val label: String) {
+    PENDING("pending", "Pending"),
+    SUCCEEDED("succeeded", "Paid"),
+    FAILED("failed", "Failed"),
+    REFUNDED("refunded", "Refunded");
 
+    companion object {
+        fun fromApi(value: String): PaymentStatus = entries.firstOrNull { it.apiValue == value } ?: PENDING
+    }
+}
+
+/** One payment from AL-Core (/api/v1/payments). */
 data class PaymentRecord(
     val id: String,
+    val loanApplicationId: String,
     val kind: PaymentKind,
     val amountEur: Double,
-    val timestamp: Long,
-    val last4: String
+    val status: PaymentStatus,
+    val cardBrand: String?,
+    val cardLast4: String?,
+    val receiptUrl: String?,
+    val failureReason: String?,
+    val createdAt: Long,
+    val paidAt: Long?
 )
 
-sealed class PaymentResult {
-    data class Success(val record: PaymentRecord) : PaymentResult()
-    data class Failure(val message: String) : PaymentResult()
-}
+/** A started payment and what Stripe's PaymentSheet needs to take it (never a secret key). */
+data class PaymentCheckout(
+    val payment: PaymentRecord,
+    val publishableKey: String,
+    val clientSecret: String,
+    val merchantDisplayName: String
+)
 
-// ---------- Support & reviews ----------
+// ---------- Support (AL-Core /api/v1/support-tickets) & reviews (/api/v1/reviews) ----------
 
-enum class SupportTopic(val label: String, val autoReply: String) {
+/**
+ * Topics on the Support form. [apiValue] is AL-Core's ticket category; only [APPLICATION]
+ * is tied to one of the borrower's applications. [autoReply] is general guidance shown by the app.
+ */
+enum class SupportTopic(val label: String, val apiValue: String, val autoReply: String) {
     APPLICATION(
-        "Loan application",
-        "Thanks for getting in touch. You can follow every stage of your application on the Status screen. A lending specialist will reply within 1 working day."
+        "Loan application", "loan_application",
+        "You can follow every stage of your application on the Application tab. A lending specialist will reply within 1 working day."
     ),
     PAYMENTS(
-        "Payments & fees",
-        "Thanks for your message. Payments made in the app appear under Make Payment. If a charge looks wrong, our billing team will review it within 2 working days."
+        "Payments & fees", "payment",
+        "Payments made in the app appear under Payments in the More tab. If a charge looks wrong, our billing team will review it within 2 working days."
     ),
     PROPERTY(
-        "Property valuation",
-        "Thanks for your message. Valuations are estimates, not formal appraisals. A fast-track appraisal can be requested from Make Payment."
+        "Property valuation", "other",
+        "Valuations are estimates, not formal appraisals. A fast-track appraisal can be requested from Payments in the More tab."
     ),
     ACCOUNT(
-        "Account & login",
-        "Thanks for your message. If you can't sign in, try resetting your password. Our team will follow up within 1 working day."
+        "Account & login", "account",
+        "If you can't sign in, try resetting your password. Our team will follow up within 1 working day."
+    ),
+    TECHNICAL(
+        "Problem with the app", "technical",
+        "Thanks for reporting it. Our team will look into the problem and follow up within 1 working day."
     ),
     OTHER(
-        "Something else",
-        "Thanks for your message. We've logged your request and a member of the team will reply soon."
-    )
+        "Something else", "other",
+        "We've logged your request and a member of the team will reply soon."
+    );
+
+    val needsApplication: Boolean get() = this == APPLICATION
 }
 
+/** Longest ticket description AL-Core accepts (subject and message are sent together). */
+const val MAX_SUPPORT_DESCRIPTION = 1000
+
+/** Shortest support message the app sends, so support has something to work with. */
+const val MIN_SUPPORT_MESSAGE = 10
+
+/** What is wrong with a support ticket's subject, or null when it is fine. */
+fun supportSubjectError(subject: String): String? = if (subject.isBlank()) "Enter a subject" else null
+
+/** What is wrong with a support message, or null when it is fine. [length] counts the subject too. */
+fun supportMessageError(message: String, length: Int): String? = when {
+    message.isBlank() -> "Enter a message"
+    message.trim().length < MIN_SUPPORT_MESSAGE -> "Add a little more detail (at least $MIN_SUPPORT_MESSAGE characters)"
+    length > MAX_SUPPORT_DESCRIPTION ->
+        "Too long: the subject and message can have $MAX_SUPPORT_DESCRIPTION characters in total"
+    else -> null
+}
+
+/** Longest review comment AL-Core accepts. */
+const val MAX_REVIEW_COMMENT = 256
+
 data class SupportTicket(
-    val ref: String,
+    val id: String,
     val topic: SupportTopic,
     val subject: String,
-    val message: String,
-    val autoReply: String,
+    /** Name of the application it is about (loan application topic only). */
+    val applicationLabel: String?,
+    val status: String,
     val createdAt: Long
-)
+) {
+    /** Short reference for the confirmation, e.g. "#A1B2C3". */
+    val ref: String get() = "#" + id.takeLast(6).uppercase()
+}
 
-data class Review(val id: Long, val rating: Int, val comment: String, val createdAt: Long)
+data class Review(val id: String, val rating: Int, val comment: String?, val createdAt: Long)

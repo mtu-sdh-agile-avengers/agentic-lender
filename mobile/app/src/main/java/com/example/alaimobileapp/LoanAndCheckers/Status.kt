@@ -1,29 +1,33 @@
 package com.example.alaimobileapp.LoanAndCheckers
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,32 +36,42 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
-import com.example.alaimobileapp.Common.ApplicationChip
+import com.example.alaimobileapp.Common.ActionRow
+import com.example.alaimobileapp.Common.ApplicationSwitcher
 import com.example.alaimobileapp.Common.ErrorText
+import com.example.alaimobileapp.Common.Pill
 import com.example.alaimobileapp.Common.ScreenHeader
 import com.example.alaimobileapp.Common.Stage
 import com.example.alaimobileapp.Common.StageState
 import com.example.alaimobileapp.Common.StageTracker
-import com.example.alaimobileapp.Common.StatCard
 import com.example.alaimobileapp.Common.formatDate
 import com.example.alaimobileapp.Common.formatEuro
+import com.example.alaimobileapp.Common.formatEuroShort
 import com.example.alaimobileapp.Common.formatPercent
 import com.example.alaimobileapp.Data.LoanApplicationData
 import com.example.alaimobileapp.Data.LoanCalculator
 import com.example.alaimobileapp.Data.LoanStatus
 import com.example.alaimobileapp.Data.PaymentKind
+import com.example.alaimobileapp.R
+import java.util.Locale
 
 /**
- * Application page: a row of the borrower's applications to pick from, and every detail of
- * the picked one (the first one unless another was picked). Data comes from AL-Core and is
+ * Application page: one of the borrower's applications (the first one unless another was picked;
+ * tap its name to switch), split into progress, details and fees. Data comes from AL-Core and is
  * refreshed each time the page opens.
  */
 @Composable
@@ -75,13 +89,7 @@ fun StatusScreen(navController: NavHostController, viewModel: LoanViewModel = vi
             .padding(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        val count = loans.applications.size
-        ScreenHeader(
-            "Loan applications",
-            if (count == 0) null
-            else "$count ${if (count == 1) "application" else "applications"} · Select one to view its progress.",
-            Modifier.padding(horizontal = 16.dp)
-        )
+        if (app == null) ScreenHeader("Loan applications", modifier = Modifier.padding(horizontal = 16.dp))
 
         if (loans.loading && !loans.loaded) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -105,233 +113,90 @@ fun StatusScreen(navController: NavHostController, viewModel: LoanViewModel = vi
             return@Column
         }
 
-        ApplicationPicker(
-            applications = loans.applications,
-            selectedId = app.id,
-            onSelect = viewModel::select,
-            onNew = { navController.navigate("PropertyPriceChecker") }
-        )
-
+        var tab by rememberSaveable { mutableStateOf(StatusTab.PROGRESS) }
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            ApplicationDetails(
+            ApplicationHeader(
                 app = app,
-                navController = navController,
+                applications = loans.applications,
                 withdrawing = action.busy,
-                withdrawError = action.error,
+                onSelect = viewModel::select,
+                onNew = { navController.navigate("PropertyPriceChecker") },
                 onWithdraw = { viewModel.withdraw(app.id) }
             )
+            ErrorText(action.error)
+            KeyFigures(app)
+            TabPicker(tab) { tab = it }
+            when (tab) {
+                StatusTab.PROGRESS -> ProgressTab(app, navController)
+                StatusTab.DETAILS -> DetailsTab(app)
+                StatusTab.FEES -> FeesTab(app, navController)
+            }
         }
     }
 }
 
-/** Horizontal, scrollable list of applications by name, plus a "New application" tile at the end. */
-@Composable
-private fun ApplicationPicker(
-    applications: List<LoanApplicationData>,
-    selectedId: String,
-    onSelect: (String) -> Unit,
-    onNew: () -> Unit
-) {
-    val listState = rememberLazyListState()
-    // Keep the selected application in view, e.g. after opening it from Home
-    LaunchedEffect(selectedId) {
-        val index = applications.indexOfFirst { it.id == selectedId }
-        if (index >= 0) listState.animateScrollToItem(index)
-    }
+private enum class StatusTab(val label: String) { PROGRESS("Progress"), DETAILS("Details"), FEES("Fees") }
 
-    LazyRow(
-        state = listState,
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        items(applications, key = { it.id }) { application ->
-            ApplicationChip(
-                name = application.displayName,
-                caption = "${formatEuro(application.loanAmount)} · ${application.statusTitle}",
-                selected = application.id == selectedId,
-                onClick = { onSelect(application.id) }
-            )
+/** The application's name (tap to switch to another one) and a menu: new application, withdraw. */
+@Composable
+private fun ApplicationHeader(
+    app: LoanApplicationData,
+    applications: List<LoanApplicationData>,
+    withdrawing: Boolean,
+    onSelect: (String) -> Unit,
+    onNew: () -> Unit,
+    onWithdraw: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        ApplicationSwitcher(
+            applications = applications,
+            selectedId = app.id,
+            caption = { "${formatEuro(it.loanAmount)} · ${it.statusTitle}" },
+            onSelect = onSelect,
+            modifier = Modifier.weight(1f)
+        ) {
+            Column {
+                Text(
+                    app.displayName,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    if (withdrawing) "Withdrawing..." else app.statusTitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
-        item {
-            OutlinedCard(
-                onClick = onNew,
-                shape = MaterialTheme.shapes.small,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
-                colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
-            ) {
-                Box(Modifier.padding(horizontal = 20.dp, vertical = 21.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        "+ New application",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(Icons.Default.MoreVert, contentDescription = "More options")
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("New application") }, onClick = { menuOpen = false; onNew() })
+                if (app.isOpen) {
+                    DropdownMenuItem(
+                        text = { Text("Withdraw application", color = MaterialTheme.colorScheme.error) },
+                        enabled = !withdrawing,
+                        onClick = { menuOpen = false; confirming = true }
                     )
                 }
             }
         }
     }
-}
-
-@Composable
-private fun ApplicationDetails(
-    app: LoanApplicationData,
-    navController: NavHostController,
-    withdrawing: Boolean,
-    withdrawError: String?,
-    onWithdraw: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-
-    // Highlighted card (dark emerald in the wireframe): approval likelihood and key figures
-    Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = colors.secondary, contentColor = colors.onSecondary),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(app.displayName, style = MaterialTheme.typography.labelLarge, color = colors.tertiary)
-            Text(
-                "AL-AI approval likelihood",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.onSecondary.copy(alpha = 0.7f)
-            )
-            Text(
-                app.approvalLikelihood ?: if (app.isOpen) "Pending AI assessment" else "Not assessed",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-            app.riskTier?.let { tier ->
-                Text(
-                    "Risk tier: ${tier.apiValue}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.onSecondary.copy(alpha = 0.7f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Figure("LTV", formatPercent(app.ltv), Modifier.weight(1f))
-                Figure("DTI (est.)", formatPercent(app.dti), Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Figure("Loan value", formatEuro(app.loanAmount), Modifier.weight(1f))
-                Figure("Property value", formatEuro(app.propertyValue), Modifier.weight(1f))
-            }
-        }
-    }
-
-    // Underwriter's decision, once there is one
-    app.decision?.let { decision ->
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    if (decision.approved) "Approved by the underwriter" else "Declined by the underwriter",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (decision.approved) colors.primary else colors.error
-                )
-                Text(decision.reason, style = MaterialTheme.typography.bodyMedium)
-                decision.conditions.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
-            }
-        }
-    }
-
-    if (app.isOpen && app.tips.isNotEmpty()) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("How to improve your chances", style = MaterialTheme.typography.labelLarge)
-                app.tips.forEach { tip -> Text("• $tip", style = MaterialTheme.typography.bodyMedium) }
-            }
-        }
-    }
-
-    // Stage of application tracker
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Application status",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    app.statusTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.onSecondaryContainer,
-                    modifier = Modifier
-                        .background(colors.secondaryContainer, MaterialTheme.shapes.small)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            StageTracker(loanStages(app))
-            Text("Digital loan note: ${app.loanNoteState}", style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        StatCard(
-            "Monthly (est.)",
-            formatEuro(app.monthlyPayment),
-            Modifier.weight(1f),
-            caption = "${app.termYears} yrs at ${LoanCalculator.ratePercentLabel}"
-        )
-        StatCard(
-            "Deposit",
-            formatEuro(app.deposit),
-            Modifier.weight(1f),
-            caption = if (app.firstTimeBuyer) "First-time buyer" else null
-        )
-    }
-
-    if (app.isOpen) {
-        Text("Speed things up", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        PaymentKind.entries.forEach { kind ->
-            val paid = app.hasPaid(kind)
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(kind.title, fontWeight = FontWeight.Bold)
-                    Text(kind.description, style = MaterialTheme.typography.bodySmall)
-                    if (paid) {
-                        Text("Paid ✓", color = colors.primary)
-                    } else {
-                        OutlinedButton(onClick = { navController.navigate("MakePayment") }) {
-                            Text("Pay ${formatEuro(kind.amountEur)}")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Button(onClick = { navController.navigate("BrokerContact") }, modifier = Modifier.fillMaxWidth()) {
-        Text("Message my broker")
-    }
-
-    if (app.isOpen) {
-        WithdrawButton(app.displayName, withdrawing, withdrawError, onWithdraw)
-    }
-}
-
-/** "Withdraw application", with an "Are you sure?" dialog. Only for open applications. */
-@Composable
-private fun WithdrawButton(name: String, busy: Boolean, error: String?, onConfirm: () -> Unit) {
-    var confirming by remember { mutableStateOf(false) }
-
-    ErrorText(error)
-    OutlinedButton(
-        onClick = { confirming = true },
-        enabled = !busy,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        modifier = Modifier.fillMaxWidth()
-    ) { Text(if (busy) "Withdrawing..." else "Withdraw application") }
 
     if (confirming) {
         AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text("Withdraw this application?") },
-            text = { Text("\"$name\" will be closed and can't be reopened. You can submit a new application later.") },
+            text = { Text("\"${app.displayName}\" will be closed and can't be reopened. You can submit a new application later.") },
             confirmButton = {
-                TextButton(onClick = { confirming = false; onConfirm() }) {
+                TextButton(onClick = { confirming = false; onWithdraw() }) {
                     Text("Withdraw", color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -339,6 +204,246 @@ private fun WithdrawButton(name: String, busy: Boolean, error: String?, onConfir
         )
     }
 }
+
+/** Highlighted card: approval likelihood and the four figures that matter most. */
+@Composable
+private fun KeyFigures(app: LoanApplicationData) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.secondary, contentColor = colors.onSecondary),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "AI approval likelihood",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSecondary.copy(alpha = 0.8f)
+                    )
+                    Text(
+                        app.approvalLikelihood ?: if (app.isOpen) "Pending AI assessment" else "Not assessed",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                app.riskTier?.let { Pill("${it.apiValue} risk", container = colors.onSecondary, content = colors.secondary) }
+            }
+            app.approvalChancePercent?.let { chance ->
+                LinearProgressIndicator(
+                    progress = { (chance / 100.0).toFloat() },
+                    color = colors.tertiary,
+                    trackColor = colors.onSecondary.copy(alpha = 0.2f),
+                    drawStopIndicator = {},
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Figure("Loan", formatEuroShort(app.loanAmount), Modifier.weight(1f))
+                Figure("Property", formatEuroShort(app.propertyValue), Modifier.weight(1f))
+                Figure("LTV", formatPercent(app.ltv), Modifier.weight(1f))
+                Figure("DTI (est.)", formatPercent(app.dti), Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabPicker(selected: StatusTab, onSelect: (StatusTab) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.outlineVariant, CircleShape)
+            .padding(4.dp)
+            .selectableGroup()
+    ) {
+        StatusTab.entries.forEach { tab ->
+            val isSelected = tab == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(if (isSelected) colors.surfaceContainerLow else Color.Transparent)
+                    .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(tab) })
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    tab.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) colors.onSecondaryContainer else colors.onSurface
+                )
+            }
+        }
+    }
+}
+
+/** Where the application is, the underwriter's decision, and what the borrower can do now. */
+@Composable
+private fun ProgressTab(app: LoanApplicationData, navController: NavHostController) {
+    val colors = MaterialTheme.colorScheme
+
+    app.decision?.let { decision ->
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    if (decision.approved) "Approved by the underwriter" else "Declined by the underwriter",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (decision.approved) colors.onSecondaryContainer else colors.error
+                )
+                Text(decision.reason, style = MaterialTheme.typography.bodyMedium)
+                decision.conditions.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+            }
+        }
+    }
+
+    Card(Modifier.fillMaxWidth()) { StageTracker(loanStages(app), Modifier.padding(20.dp)) }
+
+    if (app.isOpen && app.tips.isNotEmpty()) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("How to improve your chances", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                app.tips.forEach { tip -> Text("• $tip", style = MaterialTheme.typography.bodyMedium) }
+            }
+        }
+    }
+
+    // The application fee comes first; fast-track is offered only once it is paid
+    if (app.canPay(PaymentKind.VERIFICATION_FEE)) {
+        Card(Modifier.fillMaxWidth()) {
+            ActionRow(
+                painterResource(R.drawable.ic_credit_card),
+                "Pay your application fee",
+                PaymentKind.VERIFICATION_FEE.description,
+                trailing = formatEuro(PaymentKind.VERIFICATION_FEE.amountEur)
+            ) { navController.navigate(paymentRoute(PaymentKind.VERIFICATION_FEE)) }
+        }
+    } else if (app.canPay(PaymentKind.FAST_TRACK)) {
+        Card(Modifier.fillMaxWidth()) {
+            ActionRow(
+                painterResource(R.drawable.ic_bolt),
+                "Fast-track your appraisal",
+                "Reach review sooner",
+                trailing = formatEuro(PaymentKind.FAST_TRACK.amountEur)
+            ) { navController.navigate(paymentRoute(PaymentKind.FAST_TRACK)) }
+        }
+    }
+
+    Button(onClick = { navController.navigate("BrokerContact") }, modifier = Modifier.fillMaxWidth()) {
+        Icon(painterResource(R.drawable.ic_chat), contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Message your broker")
+    }
+}
+
+/** Every figure of the application, in full. */
+@Composable
+private fun DetailsTab(app: LoanApplicationData) {
+    val property = app.property
+    DetailsCard(
+        "Loan",
+        "Loan amount" to formatEuro(app.loanAmount),
+        "Deposit" to formatEuro(app.deposit),
+        "Term" to "${app.termYears} years",
+        "Monthly repayment (est. at ${LoanCalculator.ratePercentLabel})" to formatEuro(app.monthlyPayment),
+        "Loan-to-value (LTV)" to formatPercent(app.ltv),
+        "Debt-to-income (DTI, est.)" to formatPercent(app.dti),
+        "Digital loan note" to app.loanNoteState
+    )
+    DetailsCard(
+        "Property",
+        "Value" to formatEuro(app.propertyValue),
+        "Address" to property.address?.takeIf { it.isNotBlank() },
+        "County" to property.county,
+        "Type" to property.type.label,
+        "Bedrooms" to property.bedrooms.toString(),
+        "Bathrooms" to property.bathrooms.toString(),
+        "Floor area" to String.format(Locale.UK, "%.0f m²", property.sqm),
+        "BER" to (property.ber?.name ?: "Not given")
+    )
+    DetailsCard(
+        "You",
+        "Yearly income" to formatEuro(app.annualIncome),
+        "Yearly debt repayments" to formatEuro(app.annualDebt),
+        "First-time buyer" to if (app.firstTimeBuyer) "Yes" else "No"
+    )
+}
+
+/** A titled list of label and value; rows without a value are left out. */
+@Composable
+private fun DetailsCard(title: String, vararg rows: Pair<String, String?>) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            rows.forEach { (label, value) ->
+                if (value != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            value,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeesTab(app: LoanApplicationData, navController: NavHostController) {
+    PaymentKind.entries.forEach { kind ->
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(kind.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            kind.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (app.hasPaid(kind)) Pill("Paid ✓")
+                }
+                if (app.isOpen && app.needsApplicationFeeFirst(kind)) {
+                    Text(
+                        "Pay the application fee first to unlock this.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (app.canPay(kind)) {
+                    Button(onClick = { navController.navigate(paymentRoute(kind)) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Pay ${formatEuro(kind.amountEur)}")
+                    }
+                }
+            }
+        }
+    }
+    if (!app.isOpen) {
+        Text(
+            "Fees can only be paid while an application is open.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    TextButton(onClick = { navController.navigate("MakePayment") }) { Text("Payment history and receipts") }
+}
+
+/** Opens the payment screen with [kind] selected. */
+private fun paymentRoute(kind: PaymentKind) = "MakePayment?kind=${kind.apiValue}"
 
 /** The API's stages, in order, with the label shown for each. Closed is handled separately. */
 private val STAGES = listOf(
@@ -357,7 +462,7 @@ private fun loanStages(app: LoanApplicationData): List<Stage> {
         return STAGES.mapIndexed { index, (status, label) ->
             when {
                 index <= current -> Stage(label, dateOf(status) ?: "Done", StageState.DONE)
-                index == current + 1 -> Stage(label, "In progress", StageState.ACTIVE)
+                index == current + 1 -> Stage(label, "Now", StageState.ACTIVE, detail = stageDetail(status, app))
                 else -> Stage(label, "Pending", StageState.PENDING)
             }
         }
@@ -375,19 +480,25 @@ private fun loanStages(app: LoanApplicationData): List<Stage> {
     return rows + last
 }
 
+/** What is happening during the stage the application is in. */
+private fun stageDetail(stage: LoanStatus, app: LoanApplicationData): String? = when (stage) {
+    LoanStatus.AI_DELIBERATED ->
+        if (app.brokerId == null) "Starts once a broker picks up your application" else "Your broker starts the AI assessment"
+    LoanStatus.UNDERWRITER_APPROVED -> "A bank officer checks your file"
+    LoanStatus.FUNDED -> "Your loan is being paid out"
+    else -> null
+}
+
 /** One figure inside the highlighted card. */
 @Composable
-private fun Figure(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier
-            .background(Color.White.copy(alpha = 0.08f), MaterialTheme.shapes.small)
-            .padding(12.dp)
-    ) {
+internal fun Figure(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
         Text(
-            label.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.7f)
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.8f),
+            maxLines = 1
         )
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

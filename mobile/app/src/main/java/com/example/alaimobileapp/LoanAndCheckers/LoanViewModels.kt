@@ -2,6 +2,7 @@ package com.example.alaimobileapp.LoanAndCheckers
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.alaimobileapp.Data.AlCoreException
 import com.example.alaimobileapp.Data.AppContainer
 import com.example.alaimobileapp.Data.LoanApplicationData
 import com.example.alaimobileapp.Data.NewLoanApplication
@@ -71,9 +72,15 @@ class PropertyViewModel : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = PropertyUiState(error = "Couldn't get a valuation. Please try again.")
+                // AL-Core's message, e.g. the model is unavailable or a detail was not accepted
+                _state.value = PropertyUiState(error = (e as? AlCoreException)?.message ?: "Couldn't get a valuation. Please try again.")
             }
         }
+    }
+
+    /** Back from the valuation to the form. */
+    fun clearResult() {
+        _state.value = PropertyUiState()
     }
 
     /** The property becomes step 1 of the next loan application. */

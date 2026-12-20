@@ -8,12 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,21 +25,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import com.example.alaimobileapp.Common.ErrorText
+import com.example.alaimobileapp.Common.HighlightCard
+import com.example.alaimobileapp.Common.IconTile
 import com.example.alaimobileapp.Common.NumberField
-import com.example.alaimobileapp.Common.ScreenHeader
+import com.example.alaimobileapp.Common.StepHeader
+import com.example.alaimobileapp.Common.TermSlider
 import com.example.alaimobileapp.Common.formatEuro
+import com.example.alaimobileapp.Common.formatEuroShort
 import com.example.alaimobileapp.Common.formatPercent
 import com.example.alaimobileapp.Data.LoanCalculator
 import com.example.alaimobileapp.Data.NewLoanApplication
 import com.example.alaimobileapp.Data.PropertySpec
-
-private const val MIN_TERM = 5f
-private const val MAX_TERM = 40f // the API's limit
 
 /**
  * Step 2 of a loan application: the borrower's finances. Step 1 is the property, picked in the
@@ -47,13 +50,12 @@ private const val MAX_TERM = 40f // the API's limit
  */
 @Composable
 fun LoanApplicationScreen(navController: NavHostController, viewModel: LoanViewModel = viewModel()) {
-    val loans by viewModel.loans.collectAsState()
     val property by viewModel.draftProperty.collectAsState()
     val action by viewModel.action.collectAsState()
 
     val chosen = property
     if (chosen == null) {
-        ChoosePropertyFirst(navController, isFirst = !loans.hasApplications)
+        ChoosePropertyFirst(navController)
         return
     }
 
@@ -89,10 +91,7 @@ fun LoanApplicationScreen(navController: NavHostController, viewModel: LoanViewM
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ScreenHeader(
-            if (loans.hasApplications) "New loan application" else "Loan application",
-            "Step 2 of 2: your finances."
-        )
+        StepHeader(2, 2, "Your finances")
 
         ChosenPropertyCard(chosen) { navController.navigate("PropertyPriceChecker") }
 
@@ -107,17 +106,11 @@ fun LoanApplicationScreen(navController: NavHostController, viewModel: LoanViewM
         //     modifier = Modifier.fillMaxWidth()
         // )
 
-        NumberField("Household annual gross income", income, { income = it }, prefix = "€", error = incomeError)
-        NumberField("Existing debt repayments (per year)", debt, { debt = it }, prefix = "€")
+        NumberField("Household income (per year)", income, { income = it }, prefix = "€", error = incomeError)
+        NumberField("Debt repayments (per year)", debt, { debt = it }, prefix = "€")
         NumberField("Deposit", deposit, { deposit = it }, prefix = "€", error = depositError)
 
-        Text("Requested term: ${term.toInt()} years", style = MaterialTheme.typography.bodyLarge)
-        Slider(
-            value = term,
-            onValueChange = { term = it },
-            valueRange = MIN_TERM..MAX_TERM,
-            steps = (MAX_TERM - MIN_TERM).toInt() - 1
-        )
+        TermSlider(term) { term = it }
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -132,19 +125,19 @@ fun LoanApplicationScreen(navController: NavHostController, viewModel: LoanViewM
         }
 
         if (preview != null) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Live preview", style = MaterialTheme.typography.labelLarge)
-                    Text("Loan: ${formatEuro(preview.loanAmount)}", fontWeight = FontWeight.Bold)
-                    Text("Monthly repayment: about ${formatEuro(preview.monthlyPayment)}")
-                    Text("LTV ${formatPercent(preview.ltv)}  |  DTI ${formatPercent(preview.dti)}")
-                    Text(
-                        "Your approval likelihood comes from the AI assessment after you submit.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            HighlightCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Figure("Loan", formatEuroShort(preview.loanAmount), Modifier.weight(1f))
+                    Figure("Monthly", formatEuro(preview.monthlyPayment), Modifier.weight(1f))
+                    Figure("LTV", formatPercent(preview.ltv), Modifier.weight(1f))
+                    Figure("DTI (est.)", formatPercent(preview.dti), Modifier.weight(1f))
                 }
             }
+            Text(
+                "Your approval likelihood comes from the AI assessment after you submit.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         ErrorText(action.error)
@@ -181,38 +174,49 @@ fun LoanApplicationScreen(navController: NavHostController, viewModel: LoanViewM
 
 /** No property picked yet: applications start in the Fair-Price Checker. */
 @Composable
-private fun ChoosePropertyFirst(navController: NavHostController, isFirst: Boolean) {
+private fun ChoosePropertyFirst(navController: NavHostController) {
     Column(
         Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        ScreenHeader(if (isFirst) "Loan application" else "New loan application", "Step 1 of 2: the property.")
-        Text(
-            "Start by checking the property you want to buy. When you have its valuation, tap " +
-                "\"Use this property for my application\" to continue here.",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Button(onClick = { navController.navigate("PropertyPriceChecker") }, modifier = Modifier.fillMaxWidth()) {
-            Text("Check a property")
+        StepHeader(1, 2, "Start with the property")
+        Card(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                IconTile(rememberVectorPainter(Icons.Default.Home), size = 64.dp)
+                Text(
+                    "Check the property you want to buy. When you have its valuation, tap " +
+                        "\"Use for my application\" to add your finances.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center
+                )
+                Button(onClick = { navController.navigate("PropertyPriceChecker") }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Check a property")
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun ChosenPropertyCard(property: PropertySpec, onChange: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Property", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+    Card(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            IconTile(rememberVectorPainter(Icons.Default.Home), size = 40.dp)
+            Column(Modifier.weight(1f)) {
                 Text(property.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    "${formatEuro(property.askingPrice ?: 0.0)} · ${property.sqm.toInt()} m² · " +
-                        "${property.bedrooms} bed · ${property.bathrooms} bath · BER ${property.ber?.label ?: "unknown"}",
+                    "${formatEuro(property.askingPrice ?: 0.0)} · ${property.bedrooms} bed · ${property.sqm.toInt()} m²",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

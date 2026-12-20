@@ -93,6 +93,12 @@ dependencies {
     implementation(libs.firebase.auth)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.okhttp)
+    // Stripe PaymentSheet: card entry, 3-D Secure and errors are handled by Stripe (sandbox keys come from AL-Core)
+    implementation(libs.stripe.android)
+    // Google sign-in (Credential Manager); needs google-services.json, see LoginRegister/GoogleSignIn.kt
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
