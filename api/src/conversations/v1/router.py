@@ -17,7 +17,6 @@ from src.rate_limiting import limiter
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["conversations"])
 
-BorrowerDep = Annotated[CurrentUserModel, Depends(require_roles(UserRole.BORROWER))]
 ParticipantDep = Annotated[
     CurrentUserModel,
     Depends(require_roles(UserRole.BORROWER, UserRole.BROKER, UserRole.BANK_OFFICER)),
@@ -28,10 +27,12 @@ ParticipantDep = Annotated[
     "",
     status_code=status.HTTP_201_CREATED,
     description=(
-        "Opens the borrower's conversation about one of their applications with the broker or "
-        "assigned bank officer). Idempotent: an existing conversation is returned."
+        "Opens a conversation about a loan application. A borrower talks to the broker or (`withOfficer`) the "
+        "assigned bank officer. The broker and the bank officer assigned to the application talk to each other "
+        "(`kind: staff`; the borrower is not a participant). Idempotent: an existing conversation is returned."
     ),
     responses={
+        403: {"detail": "Broker or bank officer not assigned to the application"},
         404: {"detail": "Loan application not found"},
         409: {"detail": "No broker or officer assigned"},
     },
@@ -40,7 +41,7 @@ ParticipantDep = Annotated[
 async def open_conversation(
     request: Request,
     data: ConversationCreateBody,
-    current_user: BorrowerDep,
+    current_user: ParticipantDep,
     service: ConversationServiceDep,
 ) -> ConversationResponse:
     conversation = await service.open_conversation(
