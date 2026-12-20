@@ -38,3 +38,15 @@ class UserService:
         await self._auth.set_user_role(current_user.uid, profile.role)
 
         return profile
+
+    async def get_bank_officers(self) -> list[UserProfileModel]:
+        """Returns underwriting bank officers a broker may assign to a loan application.
+
+        Returns:
+            list[UserProfileModel]: bank officers sorted by full name (officers without a name go last).
+        """
+        officers = await self._repo.get_user_profiles_by_role(UserRole.BANK_OFFICER)
+        return sorted(
+            officers,
+            key=lambda o: (o.full_name is None, (o.full_name or "").casefold(), o.uid),
+        )

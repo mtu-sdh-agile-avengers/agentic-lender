@@ -94,6 +94,28 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
       - HTTPBearer: []
+  /api/v1/users/bank-officers:
+    get:
+      tags:
+      - users
+      summary: Get Bank Officers
+      description: Returns underwriting bank officers (uid, full name, email) sorted by name, so a broker can pick one for
+        `PUT /api/v1/loan-applications/{id}/bank-officer`. Brokers only.
+      operationId: get_bank_officers_api_v1_users_bank_officers_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/BankOfficerResponse'
+                type: array
+                title: Response Get Bank Officers Api V1 Users Bank Officers Get
+        '403':
+          description: Caller is not a broker
+      security:
+      - HTTPBearer: []
   /api/v1/loan-applications:
     post:
       tags:
@@ -1407,6 +1429,28 @@ components:
       - bankOfficerId
       title: BankOfficerAssignBody
       description: Body of `PUT /api/v1/loan-applications/{id}/bank-officer`
+    BankOfficerResponse:
+      properties:
+        uid:
+          type: string
+          title: Uid
+        fullName:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fullname
+        email:
+          type: string
+          title: Email
+      type: object
+      required:
+      - uid
+      - email
+      title: BankOfficerResponse
+      description: 'Item of the response body of `GET /api/v1/users/bank-officers`.
+
+
+        Only what a broker needs to pick an underwriter: `uid` goes to `PUT /api/v1/loan-applications/{id}/bank-officer`.'
     BerRating:
       type: string
       enum:
