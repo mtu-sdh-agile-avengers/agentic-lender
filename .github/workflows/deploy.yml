@@ -2,7 +2,7 @@
 # Never runs on its own: start it from Actions -> "Deploy (Azure)" -> Run workflow (pick the branch),
 # or push a tag that starts with "deploy-" (git tag deploy-2026-11-20 && git push origin deploy-2026-11-20).
 #
-#   backend  images -> Azure Container Registry -> Container Apps (al-ai internal, al-core public)
+#   backend  images -> Azure Container Registry -> Container Apps (al-ai and al-core; al-ai /v1 needs the internal key)
 #   web      Vite build pointed at AL-Core and real Firebase, served by nginx -> Container App al-web
 #   mobile   APK pointed at AL-Core and real Firebase -> GitHub Release (pre-release)
 #

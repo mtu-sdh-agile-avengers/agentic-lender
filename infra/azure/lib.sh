@@ -30,6 +30,11 @@ aca_deploy() {
       --cpu "$cpu" --memory "$memory" --min-replicas 0 --max-replicas 1 \
       "${secret_args[@]}" "${env_args[@]}" -o none
   fi
+
+  # `update` never touches ingress, so an app keeps whatever type it was given by hand; set it on
+  # every deploy so the script stays the source of truth
+  az containerapp ingress update --name "$app" --resource-group "$RG" \
+    --type "$ingress" --target-port "$port" -o none
 }
 
 aca_fqdn() {

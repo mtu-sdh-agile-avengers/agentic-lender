@@ -8,7 +8,7 @@ GitHub ── CI (every PR) ── tests, builds, Docker smoke test
    └── Deploy (manual) ──► Azure for Students
                              ├─ Container Apps: al-web ........ AL-Web (nginx, public HTTPS)
                              ├─ Container Apps: al-core ....... AL-Core (public HTTPS)
-                             ├─ Container Apps: al-ai ......... AI engine (internal only)
+                             ├─ Container Apps: al-ai ......... AI engine (/v1 needs the internal key)
                              └─ Container Registry ............ images
                          ──► GitHub Releases .................. AL-Mobile APK
 Firebase (agentic-lender) .... sign-in (Auth) + database (Firestore), as before
@@ -133,7 +133,28 @@ The run ends with the addresses:
 - **APK**: GitHub → Releases → `mobile-<run number>` (pre-release). Android: allow installing from
   this source; uninstall an older demo build first if it refuses to update.
 
-The AI engine has no public address; only AL-Core can reach it.
+The AI engine has a public address too, but everything under `/v1` (valuations, committee, risk,
+market) needs the `X-Internal-Key` that only AL-Core has; without it the answer is 401. See below.
+
+### AI engine ingress
+
+The plan was an internal-only AI engine. It does not work in our environment: Azure migrated it to
+the Container Apps **express** mode, and express has no service discovery between apps
+(`http://al-ai` does not resolve), no plain HTTP (`allowInsecure` is refused), and internal ingress
+only through a VNet, which this environment does not have. With an internal al-ai, AL-Core got 404
+from Azure on the public address and a TLS hostname error on `al-ai.internal.<domain>`.
+
+So `deploy-backend.sh` deploys al-ai with external ingress (and sets the ingress type on every
+deploy), and AL-Core calls it at its public HTTPS address. Check it after a deploy:
+
+```bash
+curl https://al-core.<random>.francecentral.azurecontainerapps.io/health/dependencies
+# "ai_engine_client": {"reachable": true, "internal_key_accepted": true, "model_loaded": true, ...}
+```
+
+The first call after an idle period can say `ReadTimeout` while the AI engine starts; ask again.
+If the deploy log shows the warning "AI engine not reachable from AL-Core" twice in a row, look
+at `az containerapp show -n al-ai -g agentic-lender-rg --query properties.configuration.ingress`.
 
 ## Operating it
 
