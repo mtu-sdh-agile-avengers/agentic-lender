@@ -14,6 +14,12 @@
 #
 # Both scale to zero when idle, so they stay inside the Container Apps free grant
 # (the first request after a pause takes a few seconds longer).
+#
+# Optional parts of AL-Core, switched on by their secrets (docs/deploy.md, "Payments" and "Blockchain"):
+#   payments    STRIPE_SECRET_KEY + STRIPE_PUBLISHABLE_KEY + STRIPE_WEBHOOK_SECRET (test mode only)
+#   blockchain  CHAIN_OPERATOR_PRIVATE_KEY + CHAIN_REF_SALT + CHAIN_NOTE_HOLDER, and the contracts'
+#               chain/deployments/deployment.<CHAIN_ID>.json committed (Polygon Amoy: 80002)
+# Without them the endpoints answer 503 and everything else works.
 set -euo pipefail
 
 : "${RG:?}" "${ACA_ENV:?}" "${ACR_NAME:?}" "${PULL_IDENTITY:?}" "${API_IMAGE:?}" "${AI_IMAGE:?}"
@@ -57,6 +63,57 @@ api_env=(
   # behind the Container Apps proxy: rate limiting must see the caller's IP, not the proxy's
   "FORWARDED_ALLOW_IPS=*"
 )
+
+# Payments (Stripe). Test mode only: AL-Core runs with RUN_MODE=prod here, which would accept live
+# keys, and this is a student demo. All three are needed: without the webhook secret a payment
+# would stay "pending" forever, because Stripe's webhook is what marks it paid or failed.
+if [ -n "${STRIPE_SECRET_KEY:-}${STRIPE_PUBLISHABLE_KEY:-}${STRIPE_WEBHOOK_SECRET:-}" ]; then
+  if [ -z "${STRIPE_SECRET_KEY:-}" ] || [ -z "${STRIPE_PUBLISHABLE_KEY:-}" ] || [ -z "${STRIPE_WEBHOOK_SECRET:-}" ]; then
+    echo "::warning title=Payments stay off::set all three: STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET"
+  else
+    case "$STRIPE_SECRET_KEY" in sk_test_* | rk_test_*) ;; *)
+      echo "STRIPE_SECRET_KEY must be a test-mode key (sk_test_... or rk_test_...)" >&2; exit 1 ;; esac
+    case "$STRIPE_PUBLISHABLE_KEY" in pk_test_*) ;; *)
+      echo "STRIPE_PUBLISHABLE_KEY must be a test-mode key (pk_test_...)" >&2; exit 1 ;; esac
+    case "$STRIPE_WEBHOOK_SECRET" in whsec_*) ;; *)
+      echo "STRIPE_WEBHOOK_SECRET must be the webhook's signing secret (whsec_...)" >&2; exit 1 ;; esac
+    api_secrets+=("stripe-key=$STRIPE_SECRET_KEY" "stripe-webhook=$STRIPE_WEBHOOK_SECRET")
+    api_env+=(
+      "STRIPE_SECRET_KEY=secretref:stripe-key"
+      "STRIPE_PUBLISHABLE_KEY=$STRIPE_PUBLISHABLE_KEY" # public by design: it goes to the app
+      "STRIPE_WEBHOOK_SECRET=secretref:stripe-webhook"
+    )
+    echo "Payments: on (Stripe test mode)"
+  fi
+fi
+
+# Blockchain (Polygon Amoy testnet by default). The workflow copies the committed
+# chain/deployments/deployment.<id>.json into the AL-Core image; this switches it on.
+CHAIN_ID="${CHAIN_ID:-80002}"
+chain_deployment="chain/deployments/deployment.$CHAIN_ID.json"
+if [ -n "${CHAIN_OPERATOR_PRIVATE_KEY:-}" ]; then
+  if [ ! -f "$chain_deployment" ]; then
+    echo "::warning title=Blockchain stays off::$chain_deployment is not in the repository; deploy the contracts first (chain/README.md)"
+  elif [ -z "${CHAIN_REF_SALT:-}" ] || [ -z "${CHAIN_NOTE_HOLDER:-}" ]; then
+    echo "::warning title=Blockchain stays off::set the CHAIN_REF_SALT secret and the CHAIN_NOTE_HOLDER variable"
+  else
+    api_secrets+=(
+      "chain-key=$CHAIN_OPERATOR_PRIVATE_KEY"
+      "chain-salt=$CHAIN_REF_SALT"
+      # may carry a provider's API key (Alchemy, Infura), so it is a secret too
+      "chain-rpc=${CHAIN_RPC_URL:-https://rpc-amoy.polygon.technology}"
+    )
+    api_env+=(
+      "CHAIN_RPC_URL=secretref:chain-rpc"
+      "CHAIN_DEPLOYMENT_FILE=/app/src/blockchain/deployments/deployment.$CHAIN_ID.json"
+      "CHAIN_OPERATOR_PRIVATE_KEY=secretref:chain-key"
+      "CHAIN_REF_SALT=secretref:chain-salt"
+      "CHAIN_NOTE_HOLDER=$CHAIN_NOTE_HOLDER"
+    )
+    echo "Blockchain: on (chain $CHAIN_ID)"
+  fi
+fi
+
 aca_deploy "$API_APP" "$API_IMAGE" external 8000 0.25 0.5Gi api_secrets api_env
 API_URL="https://$(aca_fqdn "$API_APP")"
 echo "AL-Core: $API_URL"

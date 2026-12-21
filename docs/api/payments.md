@@ -152,7 +152,8 @@ Each developer uses their own free Stripe sandbox; keys are personal and never c
      Run it from `api/`, not from the repo root.
 5. **Deployed (Azure)**: *Developers → Webhooks → Add endpoint* with
    `https://<AL-Core host>/api/v1/payments/webhooks/stripe` and the five events above; its signing secret goes into the
-   `STRIPE_WEBHOOK_SECRET` secret of the container app, next to the two keys.
+   `STRIPE_WEBHOOK_SECRET` GitHub secret, next to the two keys; the deploy passes all three to the container app
+   (`docs/deploy.md`, "Payments").
 
 ### Test cards
 

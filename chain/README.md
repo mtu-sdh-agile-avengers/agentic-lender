@@ -42,20 +42,40 @@ Accounts on the local chain (publicly known keys, worthless anywhere else):
 
 ## Polygon Amoy (public testnet)
 
-The `amoy` network in `hardhat.config.ts` takes its values from the Hardhat keystore or the
+The deployed demo (Azure) uses Amoy, because the local chain forgets everything on restart. The
+`amoy` network in `hardhat.config.ts` takes its values from the Hardhat keystore or the
 environment: `AMOY_RPC_URL`, `AMOY_ADMIN_KEY` (account 0, deploys) and `AMOY_CORE_KEY`
-(account 1, AL-Core). Both wallets need test POL from a faucet.
+(account 1, AL-Core). Ignition pays 32 gwei on Amoy (a workaround for an `eth_gasPrice` bug there).
 
-```bash
-npx hardhat keystore set AMOY_RPC_URL      # and AMOY_ADMIN_KEY, AMOY_CORE_KEY
-npx hardhat ignition deploy ignition/modules/AgenticLender.ts --network amoy
-npx hardhat run scripts/export-deployment.ts --network amoy     # deployments/deployment.80002.json
+With Docker only (PowerShell; the `chain` service has Node.js and this folder mounted):
+
+```powershell
+# 1. two wallets; copy both keys into a password manager, nothing is saved
+docker compose run --rm --no-deps chain sh -c "npm install --no-audit --no-fund && node scripts/new-wallets.mjs"
+
+# 2. test POL for both addresses, e.g. https://www.alchemy.com/faucets/polygon-amoy (signed in: more
+#    per day) or another faucet from https://docs.polygon.technology/tools/gas/matic-faucet/.
+#    The admin wallet needs at least 0.15 POL for the deployment.
+
+# 3. deploy and export (asks to confirm; writes into this folder)
+$env:AMOY_RPC_URL = "https://rpc-amoy.polygon.technology"
+$env:AMOY_ADMIN_KEY = "0x..."
+$env:AMOY_CORE_KEY = "0x..."
+docker compose run --rm --no-deps -e AMOY_RPC_URL -e AMOY_ADMIN_KEY -e AMOY_CORE_KEY chain sh -c "npm install --no-audit --no-fund && npm run deploy:amoy"
+Remove-Item Env:AMOY_ADMIN_KEY, Env:AMOY_CORE_KEY
 ```
 
-Then give AL-Core `CHAIN_RPC_URL`, `CHAIN_DEPLOYMENT_FILE`, `CHAIN_OPERATOR_PRIVATE_KEY` (the
-AMOY_CORE_KEY wallet), `CHAIN_NOTE_HOLDER` and `CHAIN_REF_SALT`. Unlike the local files,
-`ignition/deployments/chain-80002/` and `deployments/deployment.80002.json` should be committed:
-they are the record of what was deployed where.
+With Node.js: `npx hardhat keystore set AMOY_RPC_URL` (and the two keys), then `npm run deploy:amoy`.
+
+Commit `ignition/deployments/chain-80002/` and `deployments/deployment.80002.json`: unlike the
+local files, they are the record of what was deployed where, and the Azure deploy builds the
+deployment file into AL-Core. AL-Core then needs `CHAIN_RPC_URL`, `CHAIN_DEPLOYMENT_FILE`,
+`CHAIN_OPERATOR_PRIVATE_KEY` (the AMOY_CORE_KEY wallet), `CHAIN_NOTE_HOLDER` (the admin address)
+and `CHAIN_REF_SALT`; on Azure these come from GitHub (docs/deploy.md, "Blockchain").
+
+Deploying again with the same journal does nothing; a fresh deployment (new addresses) needs
+`--reset` and makes the records of the old contracts unverifiable, so avoid it once loans are
+settled.
 
 ## Files
 
@@ -63,3 +83,4 @@ they are the record of what was deployed where.
 - `test/AuditRegistry.ts`, `test/LoanNote.ts`: Mocha + ethers tests
 - `ignition/modules/AgenticLender.ts`: deploys both, with account 0 as admin and account 1 as AL-Core
 - `scripts/export-deployment.ts`: writes `deployment.<chainId>.json` for AL-Core (and AL-Web)
+- `scripts/new-wallets.mjs`: creates the admin and AL-Core wallets for a public chain

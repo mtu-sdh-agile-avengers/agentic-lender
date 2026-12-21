@@ -73,6 +73,20 @@ jobs:
           tags: ${{ vars.AZURE_ACR_NAME }}.azurecr.io/al-ai:${{ github.sha }}
           cache-from: type=gha,scope=ai
           cache-to: type=gha,scope=ai,mode=max
+      - name: Blockchain deployment for the AL-Core image
+        # addresses + ABIs of the deployed contracts (public, committed in chain/deployments);
+        # without the file the blockchain stays off on Azure
+        run: |
+          file="chain/deployments/deployment.$CHAIN_ID.json"
+          if [ -f "$file" ]; then
+            mkdir -p api/src/blockchain/deployments
+            cp "$file" api/src/blockchain/deployments/
+            echo "AL-Core image gets $file"
+          else
+            echo "No $file: blockchain stays off"
+          fi
+        env:
+          CHAIN_ID: ${{ vars.CHAIN_ID || '80002' }}
       - name: Build and push AL-Core image
         uses: docker/build-push-action@v6
         with:
@@ -92,6 +106,16 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # payments: all three or none (docs/deploy.md, "Payments")
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          # blockchain (docs/deploy.md, "Blockchain")
+          CHAIN_ID: ${{ vars.CHAIN_ID || '80002' }}
+          CHAIN_NOTE_HOLDER: ${{ vars.CHAIN_NOTE_HOLDER }}
+          CHAIN_RPC_URL: ${{ secrets.CHAIN_RPC_URL }}
+          CHAIN_OPERATOR_PRIVATE_KEY: ${{ secrets.CHAIN_OPERATOR_PRIVATE_KEY }}
+          CHAIN_REF_SALT: ${{ secrets.CHAIN_REF_SALT }}
 
   web:
     name: Web → Container Apps
@@ -182,6 +206,12 @@ jobs:
         run: |
           tag="mobile-${{ github.run_number }}"
           cp app/build/outputs/apk/debug/app-debug.apk "agentic-lender-$tag.apk"
+          # "Re-run" keeps the run number, so the release can exist already: then replace its APK
+          if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$tag" "agentic-lender-$tag.apk" --clobber --repo "${{ github.repository }}"
+            echo "Replaced the APK of the existing release $tag"
+            exit 0
+          fi
           gh release create "$tag" "agentic-lender-$tag.apk" \
             --repo "${{ github.repository }}" --target "${{ github.sha }}" --prerelease \
             --title "AL-Mobile demo build ${{ github.run_number }}" \
