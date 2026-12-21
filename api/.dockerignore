@@ -11,3 +11,5 @@
 secrets
 **/*.json
 !src/firebase/firestore.indexes.json
+# blockchain deployment (addresses + ABIs, no secrets), copied in by the deploy workflow
+!src/blockchain/deployments/*.json

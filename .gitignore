@@ -155,3 +155,6 @@ GoogleService-Info.plist
 
 # Android Profiling
 *.hprof
+
+# copied in by the deploy workflow from chain/deployments (the committed copy lives there)
+api/src/blockchain/deployments/

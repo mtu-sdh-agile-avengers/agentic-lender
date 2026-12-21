@@ -10,6 +10,8 @@
     "test": "hardhat test",
     "node": "hardhat node",
     "deploy:local": "hardhat ignition deploy ignition/modules/AgenticLender.ts --network localhost --reset && hardhat run scripts/export-deployment.ts --network localhost",
+    "deploy:amoy": "hardhat ignition deploy ignition/modules/AgenticLender.ts --network amoy && hardhat run scripts/export-deployment.ts --network amoy",
+    "wallets": "node scripts/new-wallets.mjs",
     "export": "hardhat run scripts/export-deployment.ts"
   },
   "dependencies": {

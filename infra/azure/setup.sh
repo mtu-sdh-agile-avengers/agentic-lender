@@ -7,7 +7,7 @@
 #   bash infra/azure/setup.sh
 #
 # Creates (all inside one resource group, safe to run again):
-#   - Container Apps environment     al-web + al-core (public), al-ai (internal only)
+#   - Container Apps environment     al-web, al-core, al-ai (all public HTTPS; al-ai /v1 needs the internal key)
 #   - Container Registry             Docker images built by GitHub Actions
 #   - identity "github"              GitHub Actions logs in with it (OIDC, no passwords stored)
 #   - identity "pull"                the container apps pull images with it (AcrPull only)
