@@ -91,7 +91,8 @@ fi
 # chain/deployments/deployment.<id>.json into the AL-Core image; this switches it on.
 CHAIN_ID="${CHAIN_ID:-80002}"
 case "$CHAIN_ID" in
-  137) chain_rpc_default=https://polygon-bor-rpc.publicnode.com ;;
+  # not publicnode.com: on mainnet it answers 403 for a transaction that is not mined yet
+  137) chain_rpc_default=https://polygon.drpc.org ;;
   *) chain_rpc_default=https://polygon-amoy-bor-rpc.publicnode.com ;;
 esac
 chain_deployment="chain/deployments/deployment.$CHAIN_ID.json"

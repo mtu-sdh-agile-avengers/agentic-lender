@@ -89,12 +89,15 @@ When no faucet gives test POL, the same script deploys to Polygon mainnet for a 
 and asks for a typed "yes". Records there are public and permanent, so use demo loans only.
 
 ```powershell
-$env:POLYGON_RPC_URL = "https://polygon-bor-rpc.publicnode.com"
+$env:POLYGON_RPC_URL = "https://polygon.drpc.org"
 $env:POLYGON_ADMIN_KEY = Read-Key "admin private key"
 $env:POLYGON_CORE_KEY = Read-Key "AL-Core private key"
 docker compose run --rm --no-deps -e POLYGON_RPC_URL -e POLYGON_ADMIN_KEY -e POLYGON_CORE_KEY chain sh -c "npm install --no-audit --no-fund && npm run deploy:polygon"
 Remove-Item Env:POLYGON_ADMIN_KEY, Env:POLYGON_CORE_KEY
 ```
+
+The RPC must answer `null` for a transaction it does not know yet. PublicNode's mainnet RPC answers 403
+instead, which breaks waiting for a transaction, both here and in AL-Core.
 
 Then commit `deployments/deployment.137.json` and set `CHAIN_ID` to `137` (docs/deploy.md).
 

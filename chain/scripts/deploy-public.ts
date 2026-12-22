@@ -11,7 +11,8 @@
  * cannot be configured there. Amoy's base fee is 30 gwei and validators want a tip of at least 25,
  * so such a transaction would wait forever. This script pays base fee + tip (EIP-1559).
  *
- * Safe to run again: contracts that are already deployed (or still being mined) are reused.
+ * Safe to run again: the address follows from the wallet and its nonce, so it is written down before
+ * the transaction is sent, and a contract that made it to the chain is found and reused.
  */
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -21,7 +22,7 @@ import { artifacts, network } from "hardhat";
 
 const CONTRACTS = ["AuditRegistry", "LoanNote"] as const;
 type ContractName = (typeof CONTRACTS)[number];
-type Pending = Partial<Record<ContractName, { address: string; txHash: string }>>;
+type Pending = Partial<Record<ContractName, { address: string; nonce: number }>>;
 
 const EXPLORERS: Record<string, string> = {
   "137": "https://polygonscan.com",
@@ -86,13 +87,15 @@ if (existing !== undefined) {
 const pending: Pending = (await readJson(pendingFile)) ?? {};
 for (const name of CONTRACTS) {
   const entry = pending[name];
-  if (entry === undefined || (await hasCode(entry.address))) continue;
-  if ((await provider.getTransaction(entry.txHash)) === null) {
-    delete pending[name]; // dropped by the network: deploy it again
-    continue;
+  if (entry === undefined) continue;
+  if (!(await hasCode(entry.address))) {
+    console.log(`\n${name}: looking for the contract of an earlier run at ${entry.address}...`);
+    if (!(await waitForCode(entry.address))) {
+      delete pending[name]; // never sent, dropped or reverted: deploy it again
+      continue;
+    }
   }
-  console.log(`\n${name}: waiting for an earlier transaction ${entry.txHash}`);
-  await provider.waitForTransaction(entry.txHash, 1, TX_TIMEOUT_MS);
+  console.log(`\n${name} is already deployed at ${entry.address}`);
 }
 
 const todo = CONTRACTS.filter((name) => pending[name] === undefined);
@@ -131,6 +134,8 @@ if (todo.length > 0) {
   let nonce = await provider.getTransactionCount(admin.address); // counted here, see waitForCode
   for (const name of todo) {
     const factory = await ethers.getContractFactory(name, admin);
+    pending[name] = { address: ethers.getCreateAddress({ from: admin.address, nonce }), nonce };
+    await writeFile(pendingFile, JSON.stringify(pending, null, 2) + "\n");
     const contract = await factory.deploy(admin.address, core.address, {
       nonce: nonce++,
       gasLimit: gasLimits.get(name),
@@ -138,8 +143,6 @@ if (todo.length > 0) {
       maxPriorityFeePerGas,
     });
     const tx = contract.deploymentTransaction()!;
-    pending[name] = { address: await contract.getAddress(), txHash: tx.hash };
-    await writeFile(pendingFile, JSON.stringify(pending, null, 2) + "\n");
     console.log(`${name}: sent ${tx.hash}, waiting to be mined...`);
     await tx.wait(1, TX_TIMEOUT_MS);
   }
