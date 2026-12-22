@@ -101,7 +101,7 @@ if [ -n "${CHAIN_OPERATOR_PRIVATE_KEY:-}" ]; then
       "chain-key=$CHAIN_OPERATOR_PRIVATE_KEY"
       "chain-salt=$CHAIN_REF_SALT"
       # may carry a provider's API key (Alchemy, Infura), so it is a secret too
-      "chain-rpc=${CHAIN_RPC_URL:-https://rpc-amoy.polygon.technology}"
+      "chain-rpc=${CHAIN_RPC_URL:-https://polygon-amoy-bor-rpc.publicnode.com}"
     )
     api_env+=(
       "CHAIN_RPC_URL=secretref:chain-rpc"

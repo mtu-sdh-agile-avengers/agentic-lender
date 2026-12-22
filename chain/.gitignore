@@ -33,3 +33,6 @@
 # Local chains are wiped on every restart: their deployments are regenerated
 /ignition/deployments/chain-31337
 /deployments/deployment.31337.json
+
+# deploy-public.ts keeps its progress here until both contracts are deployed
+/deployments/pending.*.json

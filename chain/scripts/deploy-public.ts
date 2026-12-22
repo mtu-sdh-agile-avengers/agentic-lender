@@ -1,0 +1,154 @@
+/**
+ * Deploys AuditRegistry and LoanNote to a public testnet and writes the deployment file for AL-Core.
+ *
+ *   npm run deploy:amoy       (= hardhat run scripts/deploy-public.ts --network amoy --build-profile production)
+ *
+ * Accounts (hardhat.config.ts): 0 = admin (pays, manages roles), 1 = AL-Core (RECORDER + OPERATOR role).
+ * Writes: deployments/deployment.<chainId>.json   addresses + ABIs, no secrets: commit it
+ *
+ * Why not Hardhat Ignition, like on the local chain: Ignition always offers 32 gwei on Amoy and
+ * cannot be configured there. Amoy's base fee is 30 gwei and validators want a tip of at least 25,
+ * so such a transaction would wait forever. This script pays base fee + tip (EIP-1559).
+ *
+ * Safe to run again: contracts that are already deployed (or still being mined) are reused.
+ */
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import { artifacts, network } from "hardhat";
+
+const CONTRACTS = ["AuditRegistry", "LoanNote"] as const;
+type ContractName = (typeof CONTRACTS)[number];
+type Pending = Partial<Record<ContractName, { address: string; txHash: string }>>;
+
+const EXPLORERS: Record<string, string> = { "80002": "https://amoy.polygonscan.com" };
+const TX_TIMEOUT_MS = 5 * 60 * 1000;
+
+const { ethers } = await network.create();
+const { provider } = ethers;
+const chainId = (await provider.getNetwork()).chainId.toString();
+const [admin, core] = await ethers.getSigners();
+const pol = (wei: bigint) => `${Number(ethers.formatEther(wei)).toFixed(4)} POL`;
+
+const outDir = process.env.EXPORT_DIR ?? "deployments";
+const outFile = path.join(outDir, `deployment.${chainId}.json`);
+const pendingFile = path.join(outDir, `pending.${chainId}.json`);
+await mkdir(outDir, { recursive: true });
+
+const readJson = async (file: string) => {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+const fail = (message: string): never => {
+  console.error(`\n${message}`);
+  process.exit(1);
+};
+const hasCode = async (address: string) => (await provider.getCode(address)) !== "0x";
+// A public RPC is many nodes: the one that answers next may be a few blocks behind.
+const waitForCode = async (address: string) => {
+  for (let attempt = 0; attempt < 15; attempt++) {
+    if (await hasCode(address)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  return false;
+};
+
+console.log(`Chain ${chainId}`);
+console.log(`  admin    ${admin.address}  ${pol(await provider.getBalance(admin.address))}`);
+console.log(`  AL-Core  ${core.address}  ${pol(await provider.getBalance(core.address))}`);
+if (admin.address === core.address) {
+  fail("The admin and AL-Core keys are the same: use two wallets (scripts/new-wallets.mjs)");
+}
+
+// ---- already done?
+const existing = await readJson(outFile);
+if (existing !== undefined) {
+  for (const name of CONTRACTS) {
+    if (!(await hasCode(existing.contracts[name].address))) {
+      fail(`${outFile} exists, but ${name} is not on chain ${chainId}. Delete the file to deploy again.`);
+    }
+  }
+  console.log(`\nAlready deployed (${outFile}). Nothing to do.`);
+  process.exit(0);
+}
+
+// ---- what is left to deploy, and does the admin wallet have enough for all of it?
+const pending: Pending = (await readJson(pendingFile)) ?? {};
+for (const name of CONTRACTS) {
+  const entry = pending[name];
+  if (entry === undefined || (await hasCode(entry.address))) continue;
+  if ((await provider.getTransaction(entry.txHash)) === null) {
+    delete pending[name]; // dropped by the network: deploy it again
+    continue;
+  }
+  console.log(`\n${name}: waiting for an earlier transaction ${entry.txHash}`);
+  await provider.waitForTransaction(entry.txHash, 1, TX_TIMEOUT_MS);
+}
+
+const todo = CONTRACTS.filter((name) => pending[name] === undefined);
+if (todo.length > 0) {
+  const baseFee = (await provider.getBlock("latest"))?.baseFeePerGas ?? 0n;
+  const maxPriorityFeePerGas = ethers.parseUnits(process.env.PRIORITY_FEE_GWEI ?? "26", "gwei");
+  const maxFeePerGas = (baseFee * 11n) / 10n + maxPriorityFeePerGas; // room for a rising base fee
+
+  const gasLimits = new Map<ContractName, bigint>();
+  for (const name of todo) {
+    const factory = await ethers.getContractFactory(name, admin);
+    const tx = await factory.getDeployTransaction(admin.address, core.address);
+    gasLimits.set(name, ((await provider.estimateGas({ ...tx, from: admin.address })) * 105n) / 100n);
+  }
+  const gas = [...gasLimits.values()].reduce((sum, limit) => sum + limit, 0n);
+  const needed = gas * maxFeePerGas;
+  const balance = await provider.getBalance(admin.address);
+  console.log(`\nDeployment: ${gas} gas, about ${pol(gas * (baseFee + maxPriorityFeePerGas))} (at most ${pol(needed)})`);
+  if (balance < needed) {
+    fail(
+      `The admin wallet ${admin.address} has ${pol(balance)} but needs ${pol(needed)}: ` +
+        `${pol(needed - balance)} more. Nothing was sent.`,
+    );
+  }
+
+  let nonce = await provider.getTransactionCount(admin.address); // counted here, see waitForCode
+  for (const name of todo) {
+    const factory = await ethers.getContractFactory(name, admin);
+    const contract = await factory.deploy(admin.address, core.address, {
+      nonce: nonce++,
+      gasLimit: gasLimits.get(name),
+      maxFeePerGas,
+      maxPriorityFeePerGas,
+    });
+    const tx = contract.deploymentTransaction()!;
+    pending[name] = { address: await contract.getAddress(), txHash: tx.hash };
+    await writeFile(pendingFile, JSON.stringify(pending, null, 2) + "\n");
+    console.log(`${name}: sent ${tx.hash}, waiting to be mined...`);
+    await tx.wait(1, TX_TIMEOUT_MS);
+  }
+}
+
+// ---- the file AL-Core reads
+const contracts: Record<string, { address: string; abi: unknown[] }> = {};
+for (const name of CONTRACTS) {
+  const { address } = pending[name]!;
+  if (!(await waitForCode(address))) fail(`${name}: no code at ${address}; run the script again`);
+  contracts[name] = { address, abi: [...(await artifacts.readArtifact(name)).abi] };
+}
+await writeFile(outFile, JSON.stringify({ chainId: Number(chainId), contracts }, null, 2) + "\n");
+await rm(pendingFile, { force: true });
+
+const explorer = EXPLORERS[chainId];
+console.log(`\nDone: ${outFile} (commit it)`);
+for (const name of CONTRACTS) {
+  const { address } = contracts[name];
+  console.log(`  ${name.padEnd(14)} ${address}${explorer ? `  ${explorer}/address/${address}` : ""}`);
+}
+console.log(`\nGitHub, environment "production":`);
+console.log(`  variable CHAIN_NOTE_HOLDER           ${admin.address}`);
+console.log(`  secret   CHAIN_OPERATOR_PRIVATE_KEY  the key of ${core.address}`);
+console.log(`  secret   CHAIN_REF_SALT              a new random value, never changed later`);
+if ((await provider.getBalance(core.address)) === 0n) {
+  console.log(`\nThe AL-Core wallet is empty: it needs test POL to send decisions to the chain.`);
+}

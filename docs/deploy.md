@@ -147,11 +147,10 @@ Once, from your machine (Docker is enough, no Node.js needed); details in `chain
 
 1. Two wallets: `docker compose run --rm --no-deps chain sh -c "npm install --no-audit --no-fund && node scripts/new-wallets.mjs"`.
    Keep both keys in a password manager.
-2. Test POL for both addresses from a faucet: at least 0.15 POL in the admin wallet for the
-   deployment, and some in the AL-Core wallet, which pays roughly 0.01-0.02 POL per settled loan.
+2. Test POL for both addresses from a faucet: 0.15 POL in the admin wallet for the deployment, and
+   some in the AL-Core wallet, which pays about 0.035 POL for every approved loan.
 3. Deploy the contracts with `npm run deploy:amoy` (chain/README.md), then commit
-   `chain/ignition/deployments/chain-80002/` and `chain/deployments/deployment.80002.json`.
-   They hold addresses and ABIs, no secrets.
+   `chain/deployments/deployment.80002.json` (addresses and ABIs, no secrets).
 4. GitHub, environment `production`:
    - secret `CHAIN_OPERATOR_PRIVATE_KEY`: the AL-Core wallet's key
    - secret `CHAIN_REF_SALT`: a new random value, e.g.
@@ -159,7 +158,7 @@ Once, from your machine (Docker is enough, no Node.js needed); details in `chain
      are on-chain: borrower and officer references are hashed with it.
    - variable `CHAIN_NOTE_HOLDER`: the admin wallet's address
    - secret `CHAIN_RPC_URL`: only for a provider such as Alchemy; the public
-     `https://rpc-amoy.polygon.technology` is used otherwise
+     `https://polygon-amoy-bor-rpc.publicnode.com` is used otherwise
 
 The deploy copies `chain/deployments/deployment.80002.json` into the AL-Core image and switches the
 blockchain on. `/health/dependencies` then shows `"blockchain": {"configured": true, ...}` with the

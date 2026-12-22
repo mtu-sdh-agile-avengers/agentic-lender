@@ -98,7 +98,7 @@ starts empty, like the Firebase emulators.
 | variable | meaning |
 |---|---|
 | `CHAIN_RPC_URL` | JSON-RPC node (local, docker `chain`, or an Amoy provider) |
-| `CHAIN_DEPLOYMENT_FILE` | `deployment.<chainId>.json` from `chain/scripts/export-deployment.ts` (addresses + ABIs) |
+| `CHAIN_DEPLOYMENT_FILE` | `deployment.<chainId>.json` from `chain/scripts/export-deployment.ts` (local) or `deploy-public.ts` (Amoy): addresses + ABIs |
 | `CHAIN_OPERATOR_PRIVATE_KEY` | AL-Core's wallet: `RECORDER_ROLE` + `OPERATOR_ROLE`, pays for gas. **Secret** outside the local chain |
 | `CHAIN_NOTE_HOLDER` | the bank's wallet that receives loan notes |
 | `CHAIN_REF_SALT` | salt of the people references; **secret**, never change it once data is on a chain |
