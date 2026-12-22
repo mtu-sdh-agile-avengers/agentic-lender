@@ -18,7 +18,7 @@
 # Optional parts of AL-Core, switched on by their secrets (docs/deploy.md, "Payments" and "Blockchain"):
 #   payments    STRIPE_SECRET_KEY + STRIPE_PUBLISHABLE_KEY + STRIPE_WEBHOOK_SECRET (test mode only)
 #   blockchain  CHAIN_OPERATOR_PRIVATE_KEY + CHAIN_REF_SALT + CHAIN_NOTE_HOLDER, and the contracts'
-#               chain/deployments/deployment.<CHAIN_ID>.json committed (Polygon Amoy: 80002)
+#               chain/deployments/deployment.<CHAIN_ID>.json committed (80002 Polygon Amoy, 137 Polygon mainnet)
 # Without them the endpoints answer 503 and everything else works.
 set -euo pipefail
 
@@ -90,6 +90,11 @@ fi
 # Blockchain (Polygon Amoy testnet by default). The workflow copies the committed
 # chain/deployments/deployment.<id>.json into the AL-Core image; this switches it on.
 CHAIN_ID="${CHAIN_ID:-80002}"
+case "$CHAIN_ID" in
+  # not publicnode.com: on mainnet it answers 403 for a transaction that is not mined yet
+  137) chain_rpc_default=https://polygon.drpc.org ;;
+  *) chain_rpc_default=https://polygon-amoy-bor-rpc.publicnode.com ;;
+esac
 chain_deployment="chain/deployments/deployment.$CHAIN_ID.json"
 if [ -n "${CHAIN_OPERATOR_PRIVATE_KEY:-}" ]; then
   if [ ! -f "$chain_deployment" ]; then
@@ -101,7 +106,7 @@ if [ -n "${CHAIN_OPERATOR_PRIVATE_KEY:-}" ]; then
       "chain-key=$CHAIN_OPERATOR_PRIVATE_KEY"
       "chain-salt=$CHAIN_REF_SALT"
       # may carry a provider's API key (Alchemy, Infura), so it is a secret too
-      "chain-rpc=${CHAIN_RPC_URL:-https://rpc-amoy.polygon.technology}"
+      "chain-rpc=${CHAIN_RPC_URL:-$chain_rpc_default}"
     )
     api_env+=(
       "CHAIN_RPC_URL=secretref:chain-rpc"

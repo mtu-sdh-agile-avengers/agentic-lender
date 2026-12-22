@@ -365,7 +365,7 @@ the chain itself holds no personal data. Details: [blockchain.md](blockchain.md)
 
 | field             | type          | req | source | description                                                                                       |
 |-------------------|---------------|-----|--------|---------------------------------------------------------------------------------------------------|
-| chain_id          | int           | x   | core   | 31337 (local Hardhat chain), 80002 (Polygon Amoy)                                                 |
+| chain_id          | int           | x   | core   | 31337 (local), 80002 (Polygon Amoy), 137 (Polygon)                                                |
 | registry_address  | str           | x   | core   | AuditRegistry contract address                                                                    |
 | loan_note_address | str           | x   | core   | LoanNote contract address                                                                         |
 | application_ref   | str           | x   | core   | `keccak256(loan_application_id)`, 0x-hex: how the contracts find the application                  |

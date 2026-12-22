@@ -137,6 +137,7 @@ class LoanChainModel(BaseModel):
 # Networks AL-Core is set up for. Anything else is shown as "Chain <id>".
 NETWORK_NAMES: dict[int, str] = {
     31337: "Local Hardhat chain (development)",
+    137: "Polygon",
     80002: "Polygon Amoy testnet",
 }
 
