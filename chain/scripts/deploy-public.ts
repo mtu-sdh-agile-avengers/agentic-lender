@@ -1,7 +1,8 @@
 /**
- * Deploys AuditRegistry and LoanNote to a public testnet and writes the deployment file for AL-Core.
+ * Deploys AuditRegistry and LoanNote to a public chain and writes the deployment file for AL-Core.
  *
- *   npm run deploy:amoy       (= hardhat run scripts/deploy-public.ts --network amoy --build-profile production)
+ *   npm run deploy:amoy       Polygon Amoy, the testnet (test POL from a faucet)
+ *   npm run deploy:polygon    Polygon mainnet: real POL, asks for a typed "yes" before sending
  *
  * Accounts (hardhat.config.ts): 0 = admin (pays, manages roles), 1 = AL-Core (RECORDER + OPERATOR role).
  * Writes: deployments/deployment.<chainId>.json   addresses + ABIs, no secrets: commit it
@@ -14,6 +15,7 @@
  */
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
 
 import { artifacts, network } from "hardhat";
 
@@ -21,7 +23,11 @@ const CONTRACTS = ["AuditRegistry", "LoanNote"] as const;
 type ContractName = (typeof CONTRACTS)[number];
 type Pending = Partial<Record<ContractName, { address: string; txHash: string }>>;
 
-const EXPLORERS: Record<string, string> = { "80002": "https://amoy.polygonscan.com" };
+const EXPLORERS: Record<string, string> = {
+  "137": "https://polygonscan.com",
+  "80002": "https://amoy.polygonscan.com",
+};
+const REAL_MONEY = new Set(["137"]);
 const TX_TIMEOUT_MS = 5 * 60 * 1000;
 
 const { ethers } = await network.create();
@@ -93,7 +99,9 @@ const todo = CONTRACTS.filter((name) => pending[name] === undefined);
 if (todo.length > 0) {
   const baseFee = (await provider.getBlock("latest"))?.baseFeePerGas ?? 0n;
   const maxPriorityFeePerGas = ethers.parseUnits(process.env.PRIORITY_FEE_GWEI ?? "26", "gwei");
-  const maxFeePerGas = (baseFee * 11n) / 10n + maxPriorityFeePerGas; // room for a rising base fee
+  // Room for a rising base fee; only what the block really costs is charged. Amoy's base fee hardly
+  // moves and faucets are stingy, so the cap (which the wallet must hold) stays low there.
+  const maxFeePerGas = (REAL_MONEY.has(chainId) ? baseFee * 2n : (baseFee * 11n) / 10n) + maxPriorityFeePerGas;
 
   const gasLimits = new Map<ContractName, bigint>();
   for (const name of todo) {
@@ -110,6 +118,14 @@ if (todo.length > 0) {
       `The admin wallet ${admin.address} has ${pol(balance)} but needs ${pol(needed)}: ` +
         `${pol(needed - balance)} more. Nothing was sent.`,
     );
+  }
+
+  if (REAL_MONEY.has(chainId)) {
+    console.log(`\nThis is Polygon MAINNET: it spends real POL, and the contracts stay public forever.`);
+    const prompt = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await prompt.question(`Type "yes" to deploy: `);
+    prompt.close();
+    if (answer.trim().toLowerCase() !== "yes") fail("Cancelled. Nothing was sent.");
   }
 
   let nonce = await provider.getTransactionCount(admin.address); // counted here, see waitForCode
@@ -150,5 +166,5 @@ console.log(`  variable CHAIN_NOTE_HOLDER           ${admin.address}`);
 console.log(`  secret   CHAIN_OPERATOR_PRIVATE_KEY  the key of ${core.address}`);
 console.log(`  secret   CHAIN_REF_SALT              a new random value, never changed later`);
 if ((await provider.getBalance(core.address)) === 0n) {
-  console.log(`\nThe AL-Core wallet is empty: it needs test POL to send decisions to the chain.`);
+  console.log(`\nThe AL-Core wallet is empty: it needs ${REAL_MONEY.has(chainId) ? "" : "test "}POL on this chain to send decisions to the chain.`);
 }

@@ -48,5 +48,13 @@ export default defineConfig({
       url: configVariable("AMOY_RPC_URL"),
       accounts: [configVariable("AMOY_ADMIN_KEY"), configVariable("AMOY_CORE_KEY")],
     },
+
+    // Polygon mainnet: real POL (cents) and permanent, public records. Same two accounts.
+    polygon: {
+      type: "http",
+      chainId: 137,
+      url: configVariable("POLYGON_RPC_URL"),
+      accounts: [configVariable("POLYGON_ADMIN_KEY"), configVariable("POLYGON_CORE_KEY")],
+    },
   },
 });

@@ -54,12 +54,14 @@ With Docker only (PowerShell; the `chain` service has Node.js and this folder mo
 docker compose run --rm --no-deps chain sh -c "npm install --no-audit --no-fund && node scripts/new-wallets.mjs"
 
 # 2. test POL for both addresses from a faucet: https://docs.polygon.technology/tools/gas/matic-faucet/
-#    admin: 0.15 POL for the deployment; AL-Core: about 0.035 POL for every approved loan
+#    admin: 0.15 POL for the deployment; AL-Core: about 0.035 POL for every approved loan.
+#    It must be test POL on Amoy: real POL on Polygon mainnet does not show up here
 
-# 3. deploy (Read-Host keeps the keys out of the PowerShell history)
+# 3. deploy (the keys are typed hidden, so they end up neither in the history nor on the screen)
+function Read-Key($name) { [Net.NetworkCredential]::new("", (Read-Host $name -AsSecureString)).Password }
 $env:AMOY_RPC_URL = "https://polygon-amoy-bor-rpc.publicnode.com"
-$env:AMOY_ADMIN_KEY = Read-Host "admin private key"
-$env:AMOY_CORE_KEY = Read-Host "AL-Core private key"
+$env:AMOY_ADMIN_KEY = Read-Key "admin private key"
+$env:AMOY_CORE_KEY = Read-Key "AL-Core private key"
 docker compose run --rm --no-deps -e AMOY_RPC_URL -e AMOY_ADMIN_KEY -e AMOY_CORE_KEY chain sh -c "npm install --no-audit --no-fund && npm run deploy:amoy"
 Remove-Item Env:AMOY_ADMIN_KEY, Env:AMOY_CORE_KEY
 ```
@@ -80,11 +82,27 @@ and `CHAIN_REF_SALT`; on Azure these come from GitHub (docs/deploy.md, "Blockcha
 A fresh deployment (delete the file first) has new addresses and makes the records in the old
 contracts unverifiable, so avoid it once loans are settled.
 
+### Polygon mainnet instead of Amoy
+
+When no faucet gives test POL, the same script deploys to Polygon mainnet for a few cents of real POL
+(December 2026: about 0.7 POL for the deployment, 0.1 POL for every approved loan). It shows the cost
+and asks for a typed "yes". Records there are public and permanent, so use demo loans only.
+
+```powershell
+$env:POLYGON_RPC_URL = "https://polygon-bor-rpc.publicnode.com"
+$env:POLYGON_ADMIN_KEY = Read-Key "admin private key"
+$env:POLYGON_CORE_KEY = Read-Key "AL-Core private key"
+docker compose run --rm --no-deps -e POLYGON_RPC_URL -e POLYGON_ADMIN_KEY -e POLYGON_CORE_KEY chain sh -c "npm install --no-audit --no-fund && npm run deploy:polygon"
+Remove-Item Env:POLYGON_ADMIN_KEY, Env:POLYGON_CORE_KEY
+```
+
+Then commit `deployments/deployment.137.json` and set `CHAIN_ID` to `137` (docs/deploy.md).
+
 ## Files
 
 - `contracts/AuditRegistry.sol`, `contracts/LoanNote.sol`
 - `test/AuditRegistry.ts`, `test/LoanNote.ts`: Mocha + ethers tests
 - `ignition/modules/AgenticLender.ts`: deploys both, with account 0 as admin and account 1 as AL-Core
 - `scripts/export-deployment.ts`: writes `deployment.<chainId>.json` for AL-Core (and AL-Web)
-- `scripts/deploy-public.ts`: deploys both contracts to a public testnet and writes the same file
+- `scripts/deploy-public.ts`: deploys both contracts to a public chain (Amoy or Polygon) and writes the same file
 - `scripts/new-wallets.mjs`: creates the admin and AL-Core wallets for a public chain

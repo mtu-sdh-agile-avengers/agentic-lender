@@ -5,6 +5,7 @@
 
 export const NETWORKS = {
   31337: {name: 'Local Hardhat chain', short: 'Local chain', explorer: null},
+  137: {name: 'Polygon', short: 'Polygon', explorer: 'https://polygonscan.com'},
   80002: {name: 'Polygon Amoy testnet', short: 'Polygon Amoy', explorer: 'https://amoy.polygonscan.com'},
 };
 

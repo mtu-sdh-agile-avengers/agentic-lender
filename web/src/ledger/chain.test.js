@@ -19,6 +19,7 @@ const chain = {
 test('networks: local chain has no explorer, Amoy links to Polygonscan', () => {
   assert.equal(networkOf(31337).name, 'Local Hardhat chain');
   assert.equal(explorerUrl(31337, 'tx', TX), null);
+  assert.equal(explorerUrl(137, 'tx', TX), `https://polygonscan.com/tx/${TX}`);
   assert.equal(explorerUrl(80002, 'tx', TX), `https://amoy.polygonscan.com/tx/${TX}`);
   assert.equal(explorerUrl(80002, 'token', chain.loanNoteAddress, 1), `https://amoy.polygonscan.com/token/${chain.loanNoteAddress}?a=1`);
   assert.equal(networkOf(5).name, 'Chain 5');

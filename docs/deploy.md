@@ -87,7 +87,7 @@ Optionally add yourself as a required reviewer, so every deploy waits for a clic
 | `AZURE_RESOURCE_GROUP`, `AZURE_CONTAINERAPPS_ENV`, `AZURE_ACR_NAME`, `AZURE_PULL_IDENTITY` | from the script |
 | `FIREBASE_WEB_API_KEY`, `FIREBASE_WEB_APP_ID` | Firebase Console → Project settings → Your apps → Web app |
 | `CHAIN_NOTE_HOLDER` | optional, blockchain: the admin wallet's address (see [Blockchain](#6-blockchain-polygon-amoy)) |
-| `CHAIN_ID` | optional, blockchain: `80002` (Polygon Amoy) when not set |
+| `CHAIN_ID` | optional, blockchain: `80002` (Polygon Amoy) when not set; `137` for Polygon mainnet |
 
 **Secrets:**
 
@@ -160,7 +160,14 @@ Once, from your machine (Docker is enough, no Node.js needed); details in `chain
    - secret `CHAIN_RPC_URL`: only for a provider such as Alchemy; the public
      `https://polygon-amoy-bor-rpc.publicnode.com` is used otherwise
 
-The deploy copies `chain/deployments/deployment.80002.json` into the AL-Core image and switches the
+**Polygon mainnet instead.** Amoy faucets often want a balance on Ethereum mainnet. When they refuse,
+the same contracts run on Polygon mainnet for a few cents: deploy with `npm run deploy:polygon`
+(chain/README.md), commit `chain/deployments/deployment.137.json` and set the variable `CHAIN_ID` to
+`137`; the wallets, secrets and `CHAIN_NOTE_HOLDER` work the same way. The records are then public and
+permanent: loan amount, rate and term in plain numbers, everything about people only as salted
+hashes. Use demo loans only.
+
+The deploy copies `chain/deployments/deployment.<CHAIN_ID>.json` into the AL-Core image and switches the
 blockchain on. `/health/dependencies` then shows `"blockchain": {"configured": true, ...}` with the
 AL-Core wallet's balance; top it up from a faucet when it runs low. The admin key is not needed on
 Azure.
