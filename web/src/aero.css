@@ -154,7 +154,7 @@ body { background: var(--bg); }
     box-shadow: none;
 }
 .secondary:hover { background: #edf5ef; }
-.toolbar select, .control-grid select, .control-grid input,
+.toolbar select, .assign-underwriter select, .control-grid select, .control-grid input,
 .login-card input, .login-card select, textarea {
     color: var(--ink);
     background: #fcfeff;
@@ -326,6 +326,9 @@ html[data-reduce-motion="true"], html[data-reduce-motion="true"] *, html[data-re
 /* AI assessment (Loan File) and AI Audit */
 .card-actions { margin-top: 14px; }
 .card-actions:empty { display: none; }
+.assign-underwriter { margin-top: 16px; }
+.assign-underwriter > div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.assign-underwriter select { flex: 1 1 200px; min-width: 0; }
 .assessment-status { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .assessment-status .pill { display: inline-flex; align-items: center; gap: 4px; }
 .vote-list, .factor-list, .limit-list { list-style: none; padding: 0; margin: 8px 0 0; }

@@ -140,7 +140,7 @@ function RecordToSeal({application, edits, documentHash, anchoredHash}) {
   return <div className="lg-bench">
     <section className="lg-record">
       <h3><Database size={16}/>The record, in Firestore</h3>
-      <p>Personal data behind the decision. It never goes on-chain.</p>
+      <p>Names and income never go on-chain. An approved loan's amount, rate and term do, in LoanNote.</p>
       <dl>{rows.map(([label, shown, personal, key]) => <div key={label} className={key && changedKey(key) ? 'edited' : ''}>
         <dt>{label}{personal && <span className="lg-personal">personal</span>}</dt><dd>{shown}</dd>
       </div>)}</dl>

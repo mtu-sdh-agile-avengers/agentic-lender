@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canClaim, canRelease, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
+  canClaim, canRelease, canAssignUnderwriter, underwriterName, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits,
   canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage,
   auditPackBlocker, auditPackFileName, auditPackErrorMessage,
@@ -24,6 +24,20 @@ test('the claiming broker can release it until an underwriter is assigned', () =
   assert.equal(canRelease(claimed, 'another-broker'), false);
   assert.equal(canRelease({...claimed, bankOfficerId: OFFICER}, BROKER), false);
   assert.equal(canRelease({...claimed, status: 'Underwriter Approved'}, BROKER), false);
+});
+
+test('the claiming broker assigns the underwriter, and can change them until the decision', () => {
+  assert.equal(canAssignUnderwriter(claimed, BROKER), true);
+  assert.equal(canAssignUnderwriter({...claimed, status: 'AI Deliberated', bankOfficerId: OFFICER}, BROKER), true);
+  assert.equal(canAssignUnderwriter({...claimed, status: 'Underwriter Approved', bankOfficerId: OFFICER}, BROKER), false);
+  assert.equal(canAssignUnderwriter(claimed, 'another-broker'), false);
+  assert.equal(canAssignUnderwriter({...claimed, bankOfficerId: OFFICER}, OFFICER), false);
+  assert.equal(canAssignUnderwriter(unclaimed, undefined), false);
+});
+
+test('an underwriter without a name is shown by email', () => {
+  assert.equal(underwriterName({fullName: 'Orla Officer', email: 'orla@bank.example'}), 'Orla Officer');
+  assert.equal(underwriterName({fullName: null, email: 'orla@bank.example'}), 'orla@bank.example');
 });
 
 test('only the assigned broker or underwriter can run the AI committee, while the application is open', () => {

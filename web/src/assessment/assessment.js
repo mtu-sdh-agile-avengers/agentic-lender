@@ -16,6 +16,14 @@ export function canRelease(application, uid) {
   return Boolean(uid) && application?.brokerId === uid && !application?.bankOfficerId && isOpen(application);
 }
 
+// The claiming broker chooses the underwriter (and may change them) until the decision is made.
+export function canAssignUnderwriter(application, uid) {
+  return Boolean(uid) && application?.brokerId === uid && isOpen(application);
+}
+
+// "Orla Officer", or the email address of an underwriter without a name.
+export const underwriterName = underwriter => underwriter?.fullName?.trim() || underwriter?.email || 'Underwriter';
+
 // Only the assigned broker or underwriter may start the AI committee, while the application is open.
 export function canRunAssessment(application, uid) {
   return Boolean(uid) && (application?.brokerId === uid || application?.bankOfficerId === uid) && isOpen(application);

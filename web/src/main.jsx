@@ -16,13 +16,13 @@ import {OnChainPanel, useOnChainCheck} from './ledger/OnChain.jsx';
 import {signIn, observeSession, logoutUser, resetPassword} from './authAPI.js';
 import {authErrorMessage} from './authErrors.js';
 import {getMyProfile, profileErrorMessage, roleLabel, listLoanApplications, getLoanApplication, loanErrorMessage, LOAN_STATUSES, RISK_TIERS, LTV_GROUPS,
-  claimLoanApplication, releaseLoanApplication, requestAssessment, getLatestAssessment, actionErrorMessage,
+  claimLoanApplication, releaseLoanApplication, listUnderwriters, assignUnderwriter, requestAssessment, getLatestAssessment, actionErrorMessage,
   makeDecision, downloadAuditPack,
   listConversations, openStaffConversation, listMessages, sendMessage, MAX_MESSAGE_LENGTH} from './api.js';
 import {STAFF, canMessageColleague, colleagueLabel, otherPerson, visibleConversations, unreadCount} from './messages/messages.js';
 import {VineLoader, useAuditAnimation, rememberStartedRun} from './assessment/VineLoader.jsx';
 import {useReducedMotion} from './reducedMotion.js';
-import {canClaim, canRelease, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
+import {canClaim, canRelease, canAssignUnderwriter, underwriterName, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits,
   canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage,
   auditPackBlocker, auditPackFileName, auditPackErrorMessage} from './assessment/assessment.js';
@@ -454,6 +454,8 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenSettle
           {canMessageColleague(a,currentUid)&&<button className="secondary" disabled={!!action.pending} onClick={messageColleague}>
             <MessageSquare size={16}/>{action.pending==='message'?'Opening...':`Message the ${colleagueLabel(a,currentUid)}`}</button>}
         </div>}
+        {canAssignUnderwriter(a,currentUid)&&<AssignUnderwriter application={a} pending={action.pending}
+          onAssign={underwriterId=>runAction('assign',id=>assignUnderwriter(id,underwriterId))}/>}
         {action.error&&<p className="auth-error" role="alert">{action.error}</p>}
       </Card>
     </section>
@@ -464,6 +466,38 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenSettle
     </Card>
     <LedgerView application={a} currentUid={currentUid} onSettled={refreshApplication}/>
   </>;
+}
+
+// The broker chooses who underwrites the application (ALG4-123). Without one nobody can decide it.
+function AssignUnderwriter({application,pending,onAssign}){
+  const assigned=application.bankOfficerId||'';
+  const [reloadKey,setReloadKey]=useState(0);
+  const [list,setList]=useState({loading:true,error:'',items:[]});
+  const [chosen,setChosen]=useState(assigned);
+  const fieldId=useId();
+  useEffect(()=>{
+    let cancelled=false;
+    setList(current=>({...current,loading:true,error:''}));
+    listUnderwriters()
+      .then(items=>{if(!cancelled) setList({loading:false,error:'',items:items||[]});})
+      .catch(error=>{if(!cancelled) setList({loading:false,error:loanErrorMessage(error,'The underwriters could not be loaded. Please try again.'),items:[]});});
+    return ()=>{cancelled=true;};
+  },[reloadKey]);
+  useEffect(()=>{setChosen(assigned);},[assigned]);
+
+  if(list.error) return <p className="auth-error" role="alert">{list.error} <button className="text-link" onClick={()=>setReloadKey(key=>key+1)}>Try again</button></p>;
+  if(!list.loading&&!list.items.length) return <p className="sample-muted">There are no underwriters to assign yet.</p>;
+  return <form className="assign-underwriter" onSubmit={event=>{event.preventDefault();onAssign(chosen);}}>
+    <label htmlFor={fieldId}>{assigned?'Change underwriter':'Choose an underwriter'}</label>
+    <div>
+      <select id={fieldId} required value={chosen} disabled={list.loading||!!pending} onChange={event=>setChosen(event.target.value)}>
+        <option value="">{list.loading?'Loading underwriters...':'Select...'}</option>
+        {list.items.map(item=><option key={item.uid} value={item.uid}>{underwriterName(item)}</option>)}
+      </select>
+      <button type="submit" className={assigned?'secondary':'primary'} disabled={!chosen||chosen===assigned||!!pending}>
+        <UserRoundCheck size={16}/>{pending==='assign'?'Assigning...':'Assign'}</button>
+    </div>
+  </form>;
 }
 
 // Latest AI committee run for an application (GET .../assessments/latest). While it is queued or

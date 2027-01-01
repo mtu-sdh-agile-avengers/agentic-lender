@@ -577,7 +577,7 @@ button {
     flex-wrap: wrap
 }
 
-.toolbar select, .control-grid select, .control-grid input, .login-card input, .login-card select {
+.toolbar select, .assign-underwriter select, .control-grid select, .control-grid input, .login-card input, .login-card select {
     border: 1px solid var(--line);
     background: #fff;
     border-radius: 12px;
@@ -1835,6 +1835,7 @@ body {
 }
 
 .toolbar select,
+.assign-underwriter select,
 .control-grid select,
 .control-grid input,
 .login-card input,

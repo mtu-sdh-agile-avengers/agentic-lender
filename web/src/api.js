@@ -77,6 +77,15 @@ export function releaseLoanApplication(id) {
   return apiRequest(`${applicationPath(id)}/broker`, {method: 'DELETE'});
 }
 
+// GET /api/v1/users/bank-officers: the underwriters a broker can choose from, sorted by name
+// ({uid, fullName, email}). PUT .../bank-officer assigns one; sending another one replaces them.
+export function listUnderwriters() {
+  return apiRequest('/api/v1/users/bank-officers');
+}
+export function assignUnderwriter(id, bankOfficerId) {
+  return apiRequest(`${applicationPath(id)}/bank-officer`, {method: 'PUT', body: {bankOfficerId}});
+}
+
 // POST .../assessments: starts an AI committee run (assigned broker or underwriter only) and
 // answers at once with status "queued"; if a run is already in progress, that run is returned.
 export function requestAssessment(id) {
@@ -134,7 +143,7 @@ export function sendMessage(conversationId, text) {
   return apiRequest(`${conversationPath(conversationId)}/messages`, {method: 'POST', body: {text}});
 }
 
-// Errors from claim, release, starting an assessment, and opening or sending a message.
+// Errors from claim, release, assigning an underwriter, starting an assessment, and opening or sending a message.
 export function actionErrorMessage(error) {
   switch (error?.status) {
     case 0: return error.message;
