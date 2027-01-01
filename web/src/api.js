@@ -82,6 +82,10 @@ export function releaseLoanApplication(id) {
 export function listUnderwriters() {
   return apiRequest('/api/v1/users/bank-officers');
 }
+// GET /api/v1/users/brokers: the brokers, for an underwriter ({uid, fullName, email, phone}).
+export function listBrokers() {
+  return apiRequest('/api/v1/users/brokers');
+}
 export function assignUnderwriter(id, bankOfficerId) {
   return apiRequest(`${applicationPath(id)}/bank-officer`, {method: 'PUT', body: {bankOfficerId}});
 }
@@ -117,10 +121,27 @@ export async function downloadAuditPack(id, format = 'pdf') {
 export function settleLoanApplication(id) {
   return apiRequest(`${applicationPath(id)}/settlement`, {method: 'POST'});
 }
+// POST .../funding: the assigned underwriter records that the bank paid out the loan; the application
+// becomes "Funded", on the blockchain too. Safe to repeat. `reference` (the bank's) is optional.
+export function fundLoanApplication(id, reference) {
+  return apiRequest(`${applicationPath(id)}/funding`, {method: 'POST', body: reference ? {reference} : {}});
+}
 // GET .../settlement/verification: AL-Core re-hashes the record and asks AuditRegistry whether
 // it still matches. Anyone who may see the application.
 export function getSettlementVerification(id) {
   return apiRequest(`${applicationPath(id)}/settlement/verification`);
+}
+
+// Stress tests over the caller's applications that are not closed. AL-Core saves every run; the list has
+// the totals, a single run also has the result for each application.
+export function runStressTest({rateShockBps, priceChangePercent}) {
+  return apiRequest('/api/v1/stress-tests', {method: 'POST', body: {rateShockBps, priceChangePercent}});
+}
+export function listStressTests() {
+  return apiRequest('/api/v1/stress-tests?limit=10');
+}
+export function getStressTest(id) {
+  return apiRequest(`/api/v1/stress-tests/${encodeURIComponent(id)}`);
 }
 
 // Conversations (ALG4-105). A borrower starts one from AL Mobile with their broker or underwriter;

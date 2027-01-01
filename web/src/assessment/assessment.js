@@ -46,6 +46,26 @@ export function decisionBlocker(application, uid) {
   return '';
 }
 
+// After the decision is on the blockchain, the underwriter records that the bank paid out the loan.
+export function canFund(application, uid) {
+  return Boolean(uid) && application?.bankOfficerId === uid && application?.status === 'Underwriter Approved';
+}
+
+export function fundingErrorMessage(error) {
+  switch (error?.status) {
+    case 0: return error.message;
+    case 401: return 'Your session could not be verified. Please sign in again.';
+    case 403: return 'Only the underwriter assigned to this application can mark it as funded.';
+    case 404: return 'This application was not found, or you no longer have access to it.';
+    case 409: return typeof error.detail === 'string' ? `${error.detail}.` : 'This loan cannot be funded yet.';
+    case 422: return 'The transfer reference can have up to 140 characters.';
+    case 429: return 'Too many requests. Please wait a moment and try again.';
+    case 502: return 'The blockchain transaction failed, so the loan is not marked as funded. Please try again.';
+    case 503: return 'The blockchain is not available right now, so the loan is not marked as funded. Please try again.';
+    default: return 'The loan could not be marked as funded. Please try again.';
+  }
+}
+
 // A starting point for the underwriter's form: the AI's verdict, or the risk tier when the models
 // gave no verdict ("Unavailable" / "Error"). `basis` says which one was used.
 export function suggestedDecision(verdict, riskTier) {

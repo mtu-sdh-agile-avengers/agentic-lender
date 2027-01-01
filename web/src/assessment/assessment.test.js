@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   canClaim, canRelease, canAssignUnderwriter, underwriterName, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits,
-  canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage,
+  canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage, canFund, fundingErrorMessage,
   auditPackBlocker, auditPackFileName, auditPackErrorMessage,
 } from './assessment.js';
 
@@ -161,4 +161,17 @@ test('decision and audit pack errors explain what to do', () => {
   assert.equal(decisionErrorMessage({status: 0, message: 'AL-Core is unreachable.'}), 'AL-Core is unreachable.');
   assert.match(auditPackErrorMessage({status: 409}), /decision/);
   assert.match(auditPackErrorMessage({status: 500}), /could not be downloaded/);
+});
+
+test('only the assigned underwriter funds, and only an approved loan', () => {
+  const approved = {...claimed, bankOfficerId: OFFICER, status: 'Underwriter Approved'};
+  assert.equal(canFund(approved, OFFICER), true);
+  assert.equal(canFund(approved, BROKER), false);
+  assert.equal(canFund(approved, undefined), false);
+  for (const status of ['Applied', 'AI Deliberated', 'Funded', 'Closed']) assert.equal(canFund({...approved, status}, OFFICER), false);
+});
+
+test('a refused payout says why', () => {
+  assert.equal(fundingErrorMessage({status: 409, detail: 'Send the decision to the blockchain before marking the loan as funded'}), 'Send the decision to the blockchain before marking the loan as funded.');
+  assert.match(fundingErrorMessage({status: 503}), /not marked as funded/);
 });

@@ -1,30 +1,34 @@
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
-  Home, FileText, Users, BarChart3, Settings, LogOut, Search, Bell,
-  Leaf, ChevronRight, CheckCircle2, AlertTriangle, CircleDollarSign,
-  Building2, ShieldCheck, BrainCircuit, TrendingUp, Download, Link2,
-  Play, UserRoundCheck, Gauge, LineChart, Menu, X, Clock3, ArrowRight, ArrowLeft,
-  CircleCheckBig, CircleX, ClipboardCheck, Sparkles, Landmark, WalletCards,
-  Save, RotateCcw, Blocks, MessageSquare, Send, Gavel
+  Home, FileText, Users, BarChart3, Settings, LogOut, Bell, Leaf, ChevronRight, AlertTriangle,
+  Building2, ShieldCheck, BrainCircuit, Download, Link2, Play, UserRoundCheck, Gauge, Menu, Clock3,
+  ArrowRight, ArrowLeft, CircleCheckBig, CircleX, ClipboardCheck, Sparkles, WalletCards, Save,
+  RotateCcw, Blocks, MessageSquare, Send, Gavel, Mail
 } from 'lucide-react';
 import './styles.css';
 import './aero.css';
 import {authConfigurationError} from './firebase.js';
+import {Hero, Card, KeyValueGrid, euro, formatPercent, formatDate, formatDateTime, riskPillClass, saveFile} from './ui.jsx';
+import {BROKER, documentCategory, fileSize, notifications, personName} from './workspace/workspace.js';
+import {useWorkspace} from './workspace/useWorkspace.js';
+import {GlobalSearch, NotificationBell} from './workspace/TopbarTools.jsx';
+import {Dashboard, Resources, People, Analytics, Documents} from './workspace/pages.jsx';
+import {StressTest} from './workspace/StressTest.jsx';
 import {LedgerView, BlockchainExplorer} from './ledger/LedgerView.jsx';
 import {OnChainPanel, useOnChainCheck} from './ledger/OnChain.jsx';
 import {signIn, observeSession, logoutUser, resetPassword} from './authAPI.js';
 import {authErrorMessage} from './authErrors.js';
 import {getMyProfile, profileErrorMessage, roleLabel, listLoanApplications, getLoanApplication, loanErrorMessage, LOAN_STATUSES, RISK_TIERS, LTV_GROUPS,
   claimLoanApplication, releaseLoanApplication, listUnderwriters, assignUnderwriter, requestAssessment, getLatestAssessment, actionErrorMessage,
-  makeDecision, downloadAuditPack,
+  makeDecision, fundLoanApplication, downloadAuditPack,
   listConversations, openStaffConversation, listMessages, sendMessage, MAX_MESSAGE_LENGTH} from './api.js';
 import {STAFF, canMessageColleague, colleagueLabel, otherPerson, visibleConversations, unreadCount} from './messages/messages.js';
 import {VineLoader, useAuditAnimation, rememberStartedRun} from './assessment/VineLoader.jsx';
 import {useReducedMotion} from './reducedMotion.js';
 import {canClaim, canRelease, canAssignUnderwriter, underwriterName, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits,
-  canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage,
+  canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage, canFund, fundingErrorMessage,
   auditPackBlocker, auditPackFileName, auditPackErrorMessage} from './assessment/assessment.js';
 
 
@@ -33,20 +37,13 @@ import {canClaim, canRelease, canAssignUnderwriter, underwriterName, canRunAsses
 const navItems = [
   ['dashboard','Dashboard',Home],
   ['pipeline','Loan Pipeline',FileText],
-  ['brokers','Brokers',Users],
+  ['people','Brokers',Users],
   ['analytics','Analytics',BarChart3],
   ['documents','Documents',FileText],
 ];
 
-const applicationRows = [
-  {id:'AL-1042', borrower:'BrightPath Capital', property:'Cork', amount:'€420k', ltv:'65%', risk:'Low', status:'AI Deliberated'},
-  {id:'AL-1041', borrower:'Greenfield Partners', property:'Dublin', amount:'€285k', ltv:'70%', risk:'Medium', status:'Under Review'},
-  {id:'AL-1040', borrower:'Summit Property Group', property:'Galway', amount:'€610k', ltv:'78%', risk:'High', status:'Applied'},
-  {id:'AL-1039', borrower:'Ridgeview Capital', property:'Limerick', amount:'€250k', ltv:'61%', risk:'Low', status:'Conditionally Approved'},
-  {id:'AL-1038', borrower:'Lakeside Ventures', property:'Waterford', amount:'€300k', ltv:'75%', risk:'Medium', status:'Under Review'},
-];
-
 // ALG4-68: AL-Web is for brokers and bank officers; borrowers use AL Mobile.
+const OVERVIEW_PAGES=['dashboard','people','analytics','documents'];
 const BORROWER_ROLE='retail_borrower';
 const BORROWER_PORTAL_MESSAGE='This portal is for brokers and bank officers. Borrowers sign in on the AL Mobile app.';
 
@@ -64,12 +61,13 @@ function App(){
   },[preferences.density,preferences.reduceMotion]);
   const [page,setPage] = useState('dashboard');
   const [mobileOpen,setMobileOpen] = useState(false);
-  const [scenario,setScenario] = useState({economic:'Recession', rate:2, price:-20});
   // Kept here so "Back to pipeline" returns to the same tab, filters and page.
   const [pipelineQuery,setPipelineQuery] = useState(DEFAULT_PIPELINE_QUERY);
   const [loanId,setLoanId] = useState(null);
   // The conversation open on the Messages page; a loan file can choose it ("Message the underwriter").
   const [conversationId,setConversationId] = useState(null);
+  const [personId,setPersonId] = useState(null);
+  const [guideId,setGuideId] = useState(null);
 
   useEffect(()=>{
     if(authConfigurationError) return;
@@ -87,6 +85,7 @@ function App(){
         setPipelineQuery(DEFAULT_PIPELINE_QUERY);
         setLoanId(null);
         setConversationId(null);
+        setPersonId(null);
       } catch(error) {
         if(current===version) setSession({user:null,loading:false,error:authErrorMessage(error)});
       }
@@ -115,7 +114,25 @@ function App(){
     return ()=>{cancelled=true;};
   },[session.user]);
 
-  const [unreadMessages,setUnreadMessages]=useUnreadMessages(Boolean(profile.data)&&profile.data.role!==BORROWER_ROLE,page);
+  const [conversations,setConversations]=useInbox(Boolean(profile.data)&&profile.data.role!==BORROWER_ROLE,page);
+  const role=profile.data?.role;
+  const workspace=useWorkspace(role);
+  const notices=useMemo(()=>notifications({...workspace,conversations,uid:session.user?.uid,role}),
+    [workspace.applications,workspace.unclaimed,workspace.unclaimedTotal,conversations,session.user,role]);
+  const names=useMemo(()=>Object.fromEntries(workspace.people.map(person=>[person.uid,personName(person)])),[workspace.people]);
+  // the overview pages start from fresh data; the last one stays visible while it loads
+  useEffect(()=>{if(OVERVIEW_PAGES.includes(page)) workspace.refresh();},[page,workspace.refresh]);
+
+  // Opens a page on a given application, conversation, person, guide or pipeline filter.
+  function open({page:next,id,view,status}){
+    if(['loan','decision','audit'].includes(next)) setLoanId(id);
+    if(next==='messages') setConversationId(id);
+    if(next==='people') setPersonId(id??null);
+    if(next==='resources') setGuideId(id??null);
+    if(next==='pipeline') setPipelineQuery({...DEFAULT_PIPELINE_QUERY,view:view||'mine',filters:{...DEFAULT_PIPELINE_QUERY.filters,status:status||''}});
+    setPage(next);
+    window.scrollTo(0,0);
+  }
 
   async function handleLogout(){
     if(loggingOut) return;
@@ -134,43 +151,44 @@ function App(){
 
   return <div className="app-shell">
     <Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} onLogout={handleLogout} loggingOut={loggingOut}
-      unreadMessages={unreadMessages}/>
+      unreadMessages={unreadCount(conversations)} role={role}/>
     <div className="main-shell">
-      <Topbar setMobileOpen={setMobileOpen}
+      <Topbar setMobileOpen={setMobileOpen} workspace={workspace} notices={notices} role={role} onOpen={open}
         name={profile.data?.full_name||session.user.displayName||session.user.email||'Signed-in user'}
         subtitle={profile.loading?'Loading profile...':profile.data?roleLabel(profile.data.role):'Signed in'}/>
       <main key={page} id="main-content" className="page-wrap">
         {logoutError&&<p className="auth-error" role="alert">Could not sign out. {logoutError}</p>}
         {profile.error&&<p className="auth-error" role="alert">{profile.error}</p>}
-        {page==='dashboard' && <Dashboard setPage={setPage}/>} 
+        {page==='dashboard' && <Dashboard workspace={workspace} notices={notices} role={role} name={profile.data?.full_name} onOpen={open}/>}
         {page==='pipeline' && <Pipeline role={profile.data?.role} query={pipelineQuery} setQuery={setPipelineQuery}
           onOpenApplication={id=>{setLoanId(id);setPage('loan');}}/>}
-        {page==='loan' && <LoanFile applicationId={loanId} currentUid={session.user.uid} role={profile.data?.role}
+        {page==='loan' && <LoanFile key={loanId} applicationId={loanId} currentUid={session.user.uid} role={role} names={names} onChanged={workspace.refresh}
           onBack={()=>setPage('pipeline')} onOpenAudit={()=>setPage('audit')} onOpenSettlement={()=>setPage('decision')}
           onOpenConversation={id=>{setConversationId(id);setPage('messages');}}/>}
-        {page==='audit' && <AuditPage applicationId={loanId} currentUid={session.user.uid}
+        {page==='audit' && <AuditPage key={loanId} applicationId={loanId} currentUid={session.user.uid}
           onOpenFile={()=>setPage('loan')} onOpenPipeline={()=>setPage('pipeline')}/>}
-        {page==='messages' && <MessagesPage selectedId={conversationId} onSelect={setConversationId} onUnreadChange={setUnreadMessages}
+        {page==='messages' && <MessagesPage selectedId={conversationId} onSelect={setConversationId} onInbox={setConversations}
           onOpenApplication={id=>{setLoanId(id);setPage('loan');}}/>}
-        {page==='stress' && <Stress scenario={scenario} setScenario={setScenario}/>} 
-        {page==='decision' && <SettlementPage applicationId={loanId} currentUid={session.user.uid}
+        {page==='stress' && <StressTest onOpen={open}/>}
+        {page==='decision' && <SettlementPage key={loanId} applicationId={loanId} currentUid={session.user.uid} onChanged={workspace.refresh}
           onOpenFile={()=>setPage('loan')} onOpenAudit={()=>setPage('audit')} onOpenPipeline={()=>setPage('pipeline')}/>}
         {page==='ledger' && <BlockchainExplorer Hero={Hero}/>}
-        {page==='brokers' && <Brokers/>}
-        {page==='analytics' && <Analytics/>}
-        {page==='documents' && <Documents/>}
+        {page==='people' && <People workspace={workspace} role={role} selectedId={personId} onSelect={setPersonId} onOpen={open}/>}
+        {page==='analytics' && <Analytics workspace={workspace}/>}
+        {page==='documents' && <Documents workspace={workspace} currentUid={session.user.uid} names={names} onOpen={open}/>}
+        {page==='resources' && <Resources guideId={guideId} onBack={()=>setPage('dashboard')}/>}
         {page==='settings' && <SettingsPage preferences={preferences} onSave={setPreferences} profile={profile.data}/>}
       </main>
     </div>
   </div>
 }
 
-function Sidebar({page,setPage,mobileOpen,setMobileOpen,onLogout,loggingOut,unreadMessages}){
+function Sidebar({page,setPage,mobileOpen,setMobileOpen,onLogout,loggingOut,unreadMessages,role}){
   return <>
     <aside className={`sidebar ${mobileOpen?'open':''}`} aria-label="Primary navigation">
       <div className="brand"><Leaf size={25}/><span>Agentic Lender</span></div>
       <nav>
-        {navItems.map(([id,label,Icon])=><button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMobileOpen(false)}}><Icon size={19}/><span>{label}</span></button>)}
+        {navItems.map(([id,label,Icon])=><button key={id} className={page===id?'active':''} onClick={()=>{setPage(id);setMobileOpen(false)}}><Icon size={19}/><span>{id==='people'&&role===BROKER?'Underwriters':label}</span></button>)}
         <button className={page==='messages'?'active':''} onClick={()=>{setPage('messages');setMobileOpen(false)}}><MessageSquare size={19}/><span>Messages</span>
           {unreadMessages>0&&<span className="nav-badge">{unreadMessages}<span className="visually-hidden"> unread</span></span>}</button>
         <button className={page==='audit'?'active':''} onClick={()=>{setPage('audit');setMobileOpen(false)}}><BrainCircuit size={19}/>AI Audit</button>
@@ -186,11 +204,11 @@ function Sidebar({page,setPage,mobileOpen,setMobileOpen,onLogout,loggingOut,unre
   </>
 }
 
-function Topbar({setMobileOpen,name,subtitle}){
+function Topbar({setMobileOpen,name,subtitle,workspace,notices,role,onOpen}){
   return <header className="topbar">
     <button className="icon-btn mobile-only" aria-label="Open menu" onClick={()=>setMobileOpen(true)}><Menu/></button>
-    <div className="search"><Search size={18}/><input aria-label="Search" placeholder="Search loans, brokers, or documents..."/></div>
-    <div className="top-actions"><button className="icon-btn" aria-label="Notifications"><Bell/></button><div className="avatar" aria-hidden="true">{name.split(/\s+/).filter(Boolean).map(part=>part[0]).slice(0,2).join('')}</div><div className="user-meta"><strong>{name}</strong><span>{subtitle}</span></div></div>
+    <GlobalSearch workspace={workspace} role={role} onOpen={onOpen}/>
+    <div className="top-actions"><NotificationBell items={notices} loading={workspace.loading} onOpen={onOpen} onShow={workspace.refresh}/><div className="avatar" aria-hidden="true">{name.split(/\s+/).filter(Boolean).map(part=>part[0]).slice(0,2).join('')}</div><div className="user-meta"><strong>{name}</strong><span>{subtitle}</span></div></div>
   </header>
 }
 
@@ -236,48 +254,8 @@ function Login({sessionError,portalNotice,onSignInStart}){
   </div>
 }
 
-function Dashboard({setPage}){
-  return <>
-    <Hero className="dashboard-hero" eyebrow="Welcome back" title="Dashboard / Origination Pipeline" subtitle="Here’s what’s happening with your loans, brokers, and pipeline today." />
-    <section className="three-col-grid">
-      <Card title="Notification Board / Info Board" icon={Bell} action="View all">
-        <Activity dot="danger" title="Action Required" text="Loan #AL-1042 requires additional documentation (Income Verification)." time="1h ago"/>
-        <Activity dot="warn" title="Appraisal received" text="Report uploaded for loan #AL-1036." time="3h ago"/>
-        <Activity dot="success" title="Loan approved" text="AL-1028 has been conditionally approved." time="5h ago"/>
-        <Activity dot="muted" title="New broker registration" text="BrightPath Capital submitted a registration." time="1d ago"/>
-      </Card>
-      <Card title="Application / Loan Status" icon={FileText} action="View pipeline" onAction={()=>setPage('pipeline')}>
-        <div className="loan-status-layout">
-          <Donut value={42} label="Total Applications" segments={[12,14,8,4,4]}/>
-          <div className="loan-status-legend" aria-label="Application status breakdown">
-            {[['In Review',12,'review'],['Conditionally Approved',14,'conditional'],['Approved',8,'approved'],['Declined',4,'declined'],['Incomplete',4,'incomplete']].map(([label,count,tone])=><div className="loan-status-row" key={label}><span className={`legend-dot ${tone}`}/><span>{label}</span><strong>{count}</strong></div>)}
-          </div>
-        </div>
-        <div className="mini-stats"><div><strong>+18%</strong><span>vs. last month</span></div><div><strong>6.2 days</strong><span>Avg. time to decision</span></div></div>
-      </Card>
-      <Card title="Broker Status / Information" icon={Users} action="View all">
-        {['BrightPath Capital','Greenfield Partners','Summit Property Group','Ridgeview Capital','Lakeside Ventures'].map((x,i)=><div className="broker-row" key={x}><div className="initials">{x.split(' ').map(w=>w[0]).slice(0,2).join('')}</div><div><strong>{x}</strong><span>{12-i*2} active loans</span></div><span className={i===3?'status pending':'status'}>{i===3?'Pending':'Active'}</span></div>)}
-      </Card>
-    </section>
-    <Card className="content-card" title="Relevant Content" icon={FileText} action="View all resources">
-      <div className="content-grid">
-        {[
-          ['Guide','Updated Underwriting Guidelines','Review the latest changes to LTV and DTI requirements.'],
-          ['Process','Document Checklist','A complete list of required documents by loan type.'],
-          ['Market Insights','Q2 Market Update','Key rate trends and lending opportunities to watch.'],
-          ['Training','Broker Portal Training','On-demand onboarding for broker partners.']
-        ].map(([tag,title,body],i)=><article className="resource" key={title}><div className={`resource-visual resource-visual-${i+1}`} aria-hidden="true"/><span className="tag">{tag}</span><h3>{title}</h3><p>{body}</p><button className="text-link">{i===1?'View checklist':i===2?'Read insights':i===3?'Watch now':'Read more'} <ChevronRight size={15}/></button></article>)}
-      </div>
-    </Card>
-  </>
-}
-
 // Real loan applications from AL-Core (GET /api/v1/loan-applications).
 const PIPELINE_PAGE_SIZE=15;
-const riskPillClass=tier=>tier?`pill ${tier.toLowerCase()}`:'pill neutral';
-const formatPercent=fraction=>`${Math.round(fraction*100)}%`;
-const formatDate=iso=>new Intl.DateTimeFormat('en-IE',{day:'2-digit',month:'short',year:'numeric'}).format(new Date(iso));
-const formatDateTime=iso=>new Intl.DateTimeFormat('en-IE',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(iso));
 const DEFAULT_PIPELINE_QUERY={view:'mine',filters:{status:'',riskTier:'',ltvGroup:''},pageNumber:1};
 
 function Pipeline({role,query,setQuery,onOpenApplication}){
@@ -345,7 +323,7 @@ function Pipeline({role,query,setQuery,onOpenApplication}){
 }
 
 // One loan application from AL-Core (GET /api/v1/loan-applications/{id}).
-function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenSettlement,onOpenConversation}){
+function LoanFile({applicationId,currentUid,role,names={},onChanged,onBack,onOpenAudit,onOpenSettlement,onOpenConversation}){
   const [reloadKey,setReloadKey]=useState(0);
   const [result,setResult]=useState({loading:Boolean(applicationId),error:'',data:null});
   const [action,setAction]=useState({pending:'',error:''});
@@ -371,8 +349,10 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenSettle
     setAction({pending:kind,error:''});
     try {
       const updated=await request(applicationId);
-      setResult(current=>({...current,data:updated}));
+      // the answer has no borrower contacts or documents: keep the ones already loaded
+      setResult(current=>({...current,data:{...current.data,...updated}}));
       setAction({pending:'',error:''});
+      onChanged?.();
     } catch(error){
       setAction({pending:'',error:actionErrorMessage(error)});
     }
@@ -402,9 +382,9 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenSettle
 
   const a=result.data;
   const p=a.propertySpec;
-  // AL-Core only returns user IDs, so people are described by their role in this application.
-  const assignee=(uid,nobody)=>!uid?nobody:uid===currentUid?'You':'Assigned';
-  const actor=uid=>uid==='system'?'System':uid===currentUid?'You':uid===a.borrowerId?'Borrower':uid===a.brokerId?'Broker':uid===a.bankOfficerId?'Underwriter':'Team member';
+  // AL-Core returns user IDs; the names of the people on the other side come from the directory.
+  const assignee=(uid,nobody)=>!uid?nobody:uid===currentUid?'You':names[uid]||'Assigned';
+  const actor=uid=>uid==='system'?'System':uid===currentUid?'You':uid===a.borrowerId?'Borrower':names[uid]||(uid===a.brokerId?'Broker':uid===a.bankOfficerId?'Underwriter':'Team member');
   return <>
     {hero}
     <div className="loan-header card">
@@ -441,6 +421,7 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenSettle
           ['Underwriter',assignee(a.bankOfficerId,'Not assigned')],
           ['Decision',a.decision?`${a.decision.outcome} (${formatDate(a.decision.decidedAt)})`:'No decision yet'],
           ['Last updated',formatDateTime(a.updatedAt)],
+          ...(a.funding?[['Funded',`${euro(a.funding.amount)} (${formatDate(a.funding.fundedAt)})`]]:[]),
         ]}/>
         {a.decision&&<div className="callout"><strong>Reason</strong><p>{a.decision.reason}</p>
           {a.decision.conditions.length>0&&<ul>{a.decision.conditions.map(condition=><li key={condition}>{condition}</li>)}</ul>}</div>}
@@ -457,6 +438,20 @@ function LoanFile({applicationId,currentUid,role,onBack,onOpenAudit,onOpenSettle
         {canAssignUnderwriter(a,currentUid)&&<AssignUnderwriter application={a} pending={action.pending}
           onAssign={underwriterId=>runAction('assign',id=>assignUnderwriter(id,underwriterId))}/>}
         {action.error&&<p className="auth-error" role="alert">{action.error}</p>}
+      </Card>
+    </section>
+    <section className="two-col-grid">
+      <Card title="Borrower contact" icon={Mail}>
+        {a.borrower?.email||a.borrower?.phone?<KeyValueGrid data={[
+          ['Name',a.borrower.fullName||a.borrowerFullName||'Unknown borrower'],
+          ['Email',a.borrower.email?<a href={`mailto:${a.borrower.email}`}>{a.borrower.email}</a>:'Not provided'],
+          ['Phone',a.borrower.phone?<a href={`tel:${a.borrower.phone}`}>{a.borrower.phone}</a>:'Not provided'],
+        ]}/>:<p className="sample-muted">The borrower has not added contact details.</p>}
+      </Card>
+      <Card title="Attached documents" icon={FileText}>
+        {a.documents?.length?<ul className="document-list">{a.documents.map(item=><li key={item.documentId}>
+          <strong>{item.name}</strong><span>{[documentCategory(item.category),fileSize(item.sizeBytes),item.uploadedAt&&formatDate(item.uploadedAt)].filter(Boolean).join(' · ')}</span>
+        </li>)}</ul>:<p className="sample-muted">No documents are attached to this application.</p>}
       </Card>
     </section>
     <Card title="Status history" icon={Clock3}>
@@ -738,34 +733,34 @@ const INBOX_POLL_MS=15000;
 const THREAD_POLL_MS=10000;
 const UNREAD_POLL_MS=30000;
 
-// Unread conversations for the sidebar badge: checked every 30 s and on every page change; the
-// Messages page also reports its own count as it refreshes.
-function useUnreadMessages(enabled,page){
-  const [count,setCount]=useState(0);
+// Conversations for the sidebar badge and the bell: checked every 30 s and on every page change; the
+// Messages page also passes on its own inbox as it refreshes.
+function useInbox(enabled,page){
+  const [items,setItems]=useState([]);
   useEffect(()=>{
-    if(!enabled){setCount(0);return;}
+    if(!enabled){setItems([]);return;}
     let cancelled=false;
     let timer;
     async function check(){
       try {
-        const items=await listConversations();
-        if(!cancelled) setCount(unreadCount(items));
+        const loaded=await listConversations();
+        if(!cancelled) setItems(loaded);
       } catch {
-        // keep the last count; the Messages page shows errors
+        // keep the last ones; the Messages page shows errors
       }
       if(!cancelled) timer=setTimeout(check,UNREAD_POLL_MS);
     }
     check();
     return ()=>{cancelled=true;clearTimeout(timer);};
   },[enabled,page]);
-  return [count,setCount];
+  return [items,setItems];
 }
 
-function MessagesPage({selectedId,onSelect,onUnreadChange,onOpenApplication}){
+function MessagesPage({selectedId,onSelect,onInbox,onOpenApplication}){
   const [inbox,setInbox]=useState({loading:true,error:'',items:[]});
   const [inboxKey,setInboxKey]=useState(0);
-  const onUnreadChangeRef=useRef(onUnreadChange);
-  onUnreadChangeRef.current=onUnreadChange;
+  const onInboxRef=useRef(onInbox);
+  onInboxRef.current=onInbox;
   useEffect(()=>{
     let cancelled=false;
     let timer;
@@ -774,7 +769,7 @@ function MessagesPage({selectedId,onSelect,onUnreadChange,onOpenApplication}){
         const items=await listConversations();
         if(cancelled) return;
         setInbox({loading:false,error:'',items});
-        onUnreadChangeRef.current?.(unreadCount(items));
+        onInboxRef.current?.(items);
       } catch(error){
         if(!cancelled) setInbox(current=>({...current,loading:false,error:loanErrorMessage(error,'Messages could not be loaded. Please try again.')}));
       }
@@ -881,25 +876,10 @@ function ConversationThread({conversation,onOpenApplication,onActivity}){
   </>;
 }
 
-function Stress({scenario,setScenario}){
-  const [simulationRun,setSimulationRun] = useState(0);
-  const points = useMemo(()=>{
-    const base=[20,30,42,66,84,98];
-    const stressed=base.map((v,i)=>Math.max(8,Math.round(v*(1-(scenario.rate*0.08)) + scenario.price*0.35 - i*2)));
-    return {base,stressed};
-  },[scenario]);
-  return <>
-    <Hero eyebrow="Stress testing" title="Macro Stress-Testing Simulator" subtitle="Model the impact of macroeconomic scenarios on your loan portfolio." compact/>
-    <Card title="Scenario Controls" icon={Gauge}><div className="control-grid"><label>Economic scenario<select value={scenario.economic} onChange={e=>setScenario({...scenario,economic:e.target.value})}><option>Recession</option><option>Base Case</option><option>Expansion</option></select></label><label>Interest rate change<input type="number" value={scenario.rate} step="0.5" onChange={e=>setScenario({...scenario,rate:+e.target.value})}/></label><label>Home price change<input type="number" value={scenario.price} step="5" onChange={e=>setScenario({...scenario,price:+e.target.value})}/></label><button className="primary" onClick={()=>setSimulationRun(run=>run+1)}><Play size={17}/>Run simulation</button></div></Card>
-    <Card title="Portfolio Performance Under Stress Scenario" icon={LineChart}><LineChartFlat key={simulationRun} base={points.base} stressed={points.stressed}/></Card>
-    <div className="four-col-grid"><MetricCard icon={ShieldCheck} label="Default Probability" value="12.5%" delta="+6.8% vs base"/><MetricCard icon={Home} label="LTV Impact" value="+18%" delta="vs base"/><MetricCard icon={WalletCards} label="DSCR Impact" value="-0.35x" delta="vs base"/><MetricCard icon={TrendingUp} label="Portfolio Impact" value="-$12.4M" delta="vs base"/></div>
-  </>
-}
-
 // Final Decision & Settlement for the application chosen in the Pipeline. The assigned underwriter
 // approves or declines it once the AI committee has deliberated (POST .../decision), sends the
 // decision to the blockchain (POST .../settlement) and downloads the audit pack (PDF or CSV).
-function SettlementPage({applicationId,currentUid,onOpenFile,onOpenAudit,onOpenPipeline}){
+function SettlementPage({applicationId,currentUid,onChanged,onOpenFile,onOpenAudit,onOpenPipeline}){
   const [reloadKey,setReloadKey]=useState(0);
   const [app,setApp]=useState({loading:Boolean(applicationId),error:'',data:null});
   useEffect(()=>{
@@ -912,6 +892,7 @@ function SettlementPage({applicationId,currentUid,onOpenFile,onOpenAudit,onOpenP
     return ()=>{cancelled=true;};
   },[applicationId,reloadKey]);
   function refreshApplication(){
+    onChanged?.();
     return getLoanApplication(applicationId).then(data=>setApp(current=>({...current,data}))).catch(()=>{});
   }
   const assessment=useLatestAssessment(applicationId,refreshApplication,app.data?.assessmentId);
@@ -961,8 +942,9 @@ function SettlementPage({applicationId,currentUid,onOpenFile,onOpenAudit,onOpenP
     </section>
     {assessment.loading?<Card title="Underwriter Decision" icon={UserRoundCheck}><p className="sample-muted" role="status">Loading...</p></Card>
       :<DecisionCard key={run?.assessmentId||'not-assessed'} application={a} uid={currentUid} verdict={verdict}
-        onDecided={updated=>setApp(current=>({...current,data:updated}))}/>}
+        onDecided={updated=>{setApp(current=>({...current,data:updated}));onChanged?.();}}/>}
     <ChainSettlement application={a} currentUid={currentUid} onSettled={refreshApplication}/>
+    <FundingCard application={a} uid={currentUid} onFunded={updated=>{setApp(current=>({...current,data:updated}));onChanged?.();}}/>
     <AuditPackCard application={a} uid={currentUid}/>
   </>;
 }
@@ -1027,6 +1009,37 @@ function ChainSettlement({application,currentUid,onSettled}){
   </section>;
 }
 
+// The payout: the bank transfers the money, the assigned underwriter records it here (POST .../funding).
+function FundingCard({application,uid,onFunded}){
+  const [reference,setReference]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const {funding,status,chain}=application;
+  async function submit(event){
+    event.preventDefault();
+    setBusy(true);setError('');
+    try {onFunded(await fundLoanApplication(application.loanApplicationId,reference.trim()));}
+    catch(failure){setError(fundingErrorMessage(failure));}
+    finally {setBusy(false);}
+  }
+  return <Card title="Funding" icon={WalletCards}>
+    {status==='Funded'?<KeyValueGrid data={[
+      ['Paid out',funding?euro(funding.amount):euro(application.loanAmount)],
+      ['Date',funding?formatDateTime(funding.fundedAt):'Not recorded'],
+      ['Transfer reference',funding?.reference||'None'],
+    ]}/>
+    :canFund(application,uid)?<form className="funding-form" onSubmit={submit}>
+      <p className="sample-muted">{chain
+        ?`After the bank has transferred ${euro(application.loanAmount)}, record it here. The borrower sees the loan as funded, and the payout goes on the blockchain. No money is moved by this button.`
+        :'Send the decision to the blockchain first, then record the payout here.'}</p>
+      <label>Transfer reference (optional)<input type="text" maxLength={140} placeholder="e.g. SEPA-1042" value={reference} onChange={event=>setReference(event.target.value)} disabled={busy}/></label>
+      <div className="settings-action-buttons"><button type="submit" className={chain?'primary':'secondary'} disabled={busy}><CircleCheckBig size={16}/>{busy?'Recording the payout...':'Mark as funded'}</button></div>
+    </form>
+    :<p className="sample-muted">{status==='Underwriter Approved'?'The assigned underwriter records the payout here.':status==='Closed'?'This application is closed, so there is nothing to pay out.':'Available once the application is approved.'}</p>}
+    {error&&<p className="auth-error" role="alert">{error}</p>}
+  </Card>;
+}
+
 // The audit pack for records and auditors (GET .../audit-pack): the assigned underwriter downloads
 // it once the application is decided. It includes the on-chain record once the decision is sent.
 function AuditPackCard({application,uid}){
@@ -1054,167 +1067,6 @@ function AuditPackCard({application,uid}){
     </>}
     {error&&<p className="auth-error" role="alert">{error}</p>}
   </Card>;
-}
-
-// Saves a downloaded file the way a normal download link does.
-function saveFile(blob,fileName){
-  const url=URL.createObjectURL(blob);
-  const link=document.createElement('a');
-  link.href=url;
-  link.download=fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-
-function Hero({eyebrow,title,subtitle,compact=false,className=''}){return <section className={`hero ${compact?'compact':''} ${className}`}><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{subtitle}</p></div><div className="botanical-mark" aria-hidden="true"><Leaf/><Leaf/><Leaf/></div></section>}
-function Card({title,icon:Icon,action,onAction,children,className=''}){return <section className={`card ${className}`}><header>{title&&<h2>{Icon&&<span className="icon-chip"><Icon size={18}/></span>}{title}</h2>}{action&&<button className="text-link" onClick={onAction}>{action}<ChevronRight size={15}/></button>}</header>{children}</section>}
-function Activity({dot,title,text,time}){return <div className="activity"><i className={`dot ${dot}`}/><div><strong>{title}</strong><span>{text}</span></div><time>{time}</time></div>}
-function Donut({value,label,segments}){
-  const total=segments.reduce((sum,count)=>sum+count,0);
-  let cumulative=0;
-  const colors=['var(--chart-review)','var(--chart-conditional)','var(--chart-approved)','var(--chart-declined)','var(--chart-incomplete)'];
-  const stops=segments.map((count,index)=>{
-    const start=total ? cumulative/total*100 : 0;
-    cumulative+=count;
-    const end=total ? cumulative/total*100 : 0;
-    return `${colors[index%colors.length]} ${start}% ${end}%`;
-  }).join(',');
-  return <div className="donut-wrap"><div className="donut" style={{'--donut-fill':total ? `conic-gradient(${stops})` : 'var(--line)'}}><div><strong>{value}</strong><span>{label}</span></div></div></div>;
-}
-function KeyValueGrid({data}){return <dl className="kv-grid">{data.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
-function MetricCard({icon:Icon,label,value,delta}){return <Card><div className="metric-card"><span className="icon-chip"><Icon size={19}/></span><span>{label}</span><strong>{value}</strong><small>{delta}</small></div></Card>}
-function LineChartFlat({base,stressed}){
-  const revealId=useId();
-  const width=720,height=250,pad=28,max=110;
-  const x=(index,length)=>pad+index*((width-pad*2)/(length-1));
-  const y=value=>height-pad-(value/max)*(height-pad*2);
-  const pts=values=>values.map((value,index)=>`${x(index,values.length)},${y(value)}`).join(' ');
-  const basePoints=pts(base),stressedPoints=pts(stressed);
-  return <div className="line-chart-wrap">
-    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Base case and stress scenario line chart">
-      <defs><clipPath id={revealId} clipPathUnits="userSpaceOnUse">
-        <rect key={`${basePoints}|${stressedPoints}`} className="chart-reveal" width={width} height={height}/>
-      </clipPath></defs>
-      <line x1={pad} x2={pad} y1={pad} y2={height-pad}/>
-      <line x1={pad} x2={width-pad} y1={height-pad} y2={height-pad}/>
-      <g clipPath={`url(#${revealId})`}>
-        <polyline className="line base" points={basePoints}/>
-        <polyline className="line stressed" points={stressedPoints}/>
-        {base.map((value,index)=><circle key={'b'+index} className="pt base" cx={x(index,base.length)} cy={y(value)} r="4"/>)}
-        {stressed.map((value,index)=><circle key={'s'+index} className="pt stressed" cx={x(index,stressed.length)} cy={y(value)} r="4"/>)}
-      </g>
-    </svg>
-    <div className="chart-legend"><span><i className="legend green"/>Base case</span><span><i className="legend sage"/>Stress scenario</span></div>
-  </div>;
-}
-const sampleBrokers = [
-  {name:'BrightPath Capital',contact:'Emma Walsh',city:'Cork',loans:12,volume:2480000,approval:83,status:'Active',email:'emma@brightpath.example'},
-  {name:'Greenfield Partners',contact:'Conor Murphy',city:'Dublin',loans:10,volume:1920000,approval:80,status:'Active',email:'conor@greenfield.example'},
-  {name:'Summit Property Group',contact:'Aoife Kelly',city:'Galway',loans:8,volume:1640000,approval:75,status:'Active',email:'aoife@summit.example'},
-  {name:'Ridgeview Capital',contact:'Daniel Byrne',city:'Limerick',loans:6,volume:980000,approval:67,status:'Pending',email:'daniel@ridgeview.example'},
-  {name:'Lakeside Ventures',contact:'Niamh Ryan',city:'Waterford',loans:4,volume:720000,approval:75,status:'Active',email:'niamh@lakeside.example'},
-];
-const euro = value => new Intl.NumberFormat('en-IE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(value);
-
-function Brokers(){
-  const [query,setQuery]=useState('');
-  const [status,setStatus]=useState('All');
-  const [selected,setSelected]=useState(null);
-  const rows=sampleBrokers.filter(b=>(status==='All'||b.status===status)&&`${b.name} ${b.contact} ${b.city}`.toLowerCase().includes(query.toLowerCase().trim()));
-  return <>
-    <Hero eyebrow="Sample portfolio" title="Brokers" subtitle="Partner relationships, application activity, and lending performance." compact/>
-    <div className="four-col-grid sample-metrics">
-      <MetricCard icon={Users} label="Broker partners" value={sampleBrokers.length} delta="Across five Irish cities"/>
-      <MetricCard icon={CheckCircle2} label="Active partners" value={sampleBrokers.filter(b=>b.status==='Active').length} delta="One partner awaiting review"/>
-      <MetricCard icon={FileText} label="Active applications" value={sampleBrokers.reduce((sum,b)=>sum+b.loans,0)} delta="Across all partner accounts"/>
-      <MetricCard icon={CircleDollarSign} label="Pipeline value" value={euro(sampleBrokers.reduce((sum,b)=>sum+b.volume,0))} delta="Requested financing"/>
-    </div>
-    <Card title="Partner directory" icon={Users}>
-      <div className="toolbar sample-toolbar"><div className="search small"><Search size={17}/><input aria-label="Search brokers" placeholder="Search partners, contacts, or cities" value={query} onChange={e=>setQuery(e.target.value)}/></div><select aria-label="Broker status" value={status} onChange={e=>setStatus(e.target.value)}>{['All','Active','Pending'].map(s=><option key={s} value={s}>{s==='All'?'All statuses':s}</option>)}</select><span className="sample-count" aria-live="polite">{rows.length} partners</span></div>
-      <div className="table-wrap"><table><thead><tr><th>Partner</th><th>Contact</th><th>City</th><th>Applications</th><th>Pipeline value</th><th>Status</th></tr></thead><tbody>{rows.map(b=><tr key={b.name}><td><button className="text-link" onClick={()=>setSelected(b)} aria-expanded={selected===b} aria-controls="broker-profile">{b.name}<ChevronRight size={14}/></button></td><td>{b.contact}</td><td>{b.city}</td><td>{b.loans}</td><td>{euro(b.volume)}</td><td><span className={`pill ${b.status==='Active'?'low':'medium'}`}>{b.status}</span></td></tr>)}{!rows.length&&<tr><td colSpan={6} className="empty">No partners match these filters.</td></tr>}</tbody></table></div>
-    </Card>
-    {selected&&<section id="broker-profile" className="sample-detail" aria-label="Broker profile"><header><h2>{selected.name}</h2><button className="icon-btn" aria-label="Close broker profile" onClick={()=>setSelected(null)}><X size={18}/></button></header><KeyValueGrid data={[
-      ['Primary contact',selected.contact],['Contact email',selected.email],['Office',selected.city],['Approval rate',`${selected.approval}%`],['Active applications',selected.loans],['Onboarding',selected.status==='Active'?'Complete':'Compliance review pending'],
-    ]}/></section>}
-  </>;
-}
-
-const sampleMonths = [
-  {month:'May',applications:24,approved:17,funded:2100000},
-  {month:'Jun',applications:28,approved:20,funded:2450000},
-  {month:'Jul',applications:31,approved:23,funded:2800000},
-  {month:'Aug',applications:35,approved:26,funded:3100000},
-  {month:'Sep',applications:38,approved:29,funded:3450000},
-  {month:'Oct',applications:42,approved:32,funded:3900000},
-];
-function Analytics(){
-  const [period,setPeriod]=useState(6);
-  const months=sampleMonths.slice(-period);
-  const applications=months.reduce((sum,m)=>sum+m.applications,0);
-  const approved=months.reduce((sum,m)=>sum+m.approved,0);
-  const max=Math.max(...months.map(m=>m.applications));
-  const riskCounts=['Low','Medium','High'].map(risk=>applicationRows.filter(row=>row.risk===risk).length);
-  return <>
-    <Hero eyebrow="Sample portfolio / 2026" title="Analytics" subtitle="Application trends, funding activity, and the current portfolio risk profile." compact/>
-    <div className="sample-period"><span>Reporting period</span><div className="sample-segments" role="group" aria-label="Reporting period">{[3,6].map(value=><button key={value} aria-pressed={period===value} onClick={()=>setPeriod(value)}>Last {value} months</button>)}</div></div>
-    <div className="four-col-grid sample-metrics">
-      <MetricCard icon={FileText} label="Applications received" value={applications} delta={`${months[0].month} to Oct 2026`}/>
-      <MetricCard icon={CircleCheckBig} label="Applications approved" value={approved} delta={`${Math.round(approved/applications*100)}% approval rate`}/>
-      <MetricCard icon={WalletCards} label="Total funded" value={euro(months.reduce((sum,m)=>sum+m.funded,0))} delta="Completed loan disbursements"/>
-      <MetricCard icon={TrendingUp} label="Latest monthly growth" value="+11%" delta="October applications vs September"/>
-    </div>
-    <section className="two-col-grid sample-analytics">
-      <Card title="Application activity" icon={BarChart3}>
-        <div className="sample-chart" role="img" aria-label={months.map(m=>`${m.month}: ${m.applications} applications, ${m.approved} approved`).join('; ')}>
-          {months.map(m=><div className="sample-chart-column" key={m.month}><strong>{m.applications}</strong><div className="sample-bar-track"><div className="sample-bar received" style={{height:`${m.applications/max*100}%`}}/><div className="sample-bar approved" style={{height:`${m.approved/max*100}%`}}/></div><span>{m.month}</span></div>)}
-        </div>
-        <div className="chart-legend"><span><i className="legend green"/>Received</span><span><i className="legend sage"/>Approved</span></div>
-      </Card>
-      <Card title="Current pipeline risk" icon={ShieldCheck}>
-        <p className="sample-muted">Risk distribution for the {applicationRows.length} listed applications.</p>
-        <ul className="sample-risk-list">{['Low','Medium','High'].map((risk,index)=><li key={risk}><span className={`pill ${risk.toLowerCase()}`}>{risk}</span><div className="sample-risk-track"><span style={{width:`${riskCounts[index]/applicationRows.length*100}%`}}/></div><strong>{riskCounts[index]}</strong></li>)}</ul>
-        <p className="sample-muted">{Math.round(riskCounts[0]/applicationRows.length*100)}% of the current pipeline is rated low risk.</p>
-      </Card>
-    </section>
-    <Card title="Monthly performance" icon={LineChart}><div className="table-wrap"><table><thead><tr><th>Month</th><th>Applications</th><th>Approved</th><th>Approval rate</th><th>Funded</th></tr></thead><tbody>{months.map(m=><tr key={m.month}><td>{m.month} 2026</td><td>{m.applications}</td><td>{m.approved}</td><td>{Math.round(m.approved/m.applications*100)}%</td><td>{euro(m.funded)}</td></tr>)}</tbody></table></div></Card>
-  </>;
-}
-
-const sampleDocuments = [
-  {id:'DOC-001',name:'Application summary',loan:'AL-1042',borrower:'BrightPath Capital',category:'Application',status:'Verified',date:'10 Oct 2026',body:'Sample application summary\nRequested finance: EUR 420,000\nProperty location: Cork\nApplication received and assigned for review.'},
-  {id:'DOC-002',name:'Income verification checklist',loan:'AL-1042',borrower:'BrightPath Capital',category:'Income',status:'Action required',date:'11 Oct 2026',body:'Sample income verification checklist\nOutstanding: recent income statements and supporting account records.\nThe review team will confirm the documents required for this application.'},
-  {id:'DOC-003',name:'Valuation review notes',loan:'AL-1041',borrower:'Greenfield Partners',category:'Property',status:'Under review',date:'09 Oct 2026',body:'Sample valuation review\nProperty location: Dublin\nReview of the submitted valuation is in progress.\nComparable evidence and property condition await confirmation.'},
-  {id:'DOC-004',name:'Identity review record',loan:'AL-1040',borrower:'Summit Property Group',category:'Identity',status:'Verified',date:'08 Oct 2026',body:'Sample identity review record\nApplicant details checked for consistency.\nNo identity documents or personal identifiers are included in this sample.'},
-  {id:'DOC-005',name:'Conditional approval summary',loan:'AL-1039',borrower:'Ridgeview Capital',category:'Decision',status:'Verified',date:'07 Oct 2026',body:'Sample conditional approval summary\nRequested finance: EUR 250,000\nProperty location: Limerick\nOutstanding conditions will be confirmed by the lending team.\nThis sample is not a lending offer.'},
-  {id:'DOC-006',name:'Property information checklist',loan:'AL-1038',borrower:'Lakeside Ventures',category:'Property',status:'Under review',date:'06 Oct 2026',body:'Sample property information checklist\nProperty location: Waterford\nProperty details received.\nSupporting valuation and title information are awaiting review.'},
-];
-function downloadSampleDocument(doc){
-  const blob=new Blob([`${doc.name}\n${doc.id} | ${doc.loan}\n${doc.borrower}\nUpdated: ${doc.date}\nStatus: ${doc.status}\n\n${doc.body}\n`],{type:'text/plain;charset=utf-8'});
-  const url=URL.createObjectURL(blob);
-  const link=document.createElement('a');
-  link.href=url;
-  link.download=`${doc.id}-${doc.loan}.txt`;
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-function Documents(){
-  const [query,setQuery]=useState('');
-  const [status,setStatus]=useState('All');
-  const [selected,setSelected]=useState(null);
-  const rows=sampleDocuments.filter(doc=>(status==='All'||doc.status===status)&&`${doc.name} ${doc.loan} ${doc.borrower} ${doc.category}`.toLowerCase().includes(query.toLowerCase().trim()));
-  return <>
-    <Hero eyebrow="Sample document library" title="Documents" subtitle="Application records, verification checklists, and property review notes." compact/>
-    <div className="four-col-grid sample-metrics">
-      {[['Documents',sampleDocuments.length,FileText],['Verified',sampleDocuments.filter(d=>d.status==='Verified').length,ShieldCheck],['Under review',sampleDocuments.filter(d=>d.status==='Under review').length,Clock3],['Action required',sampleDocuments.filter(d=>d.status==='Action required').length,AlertTriangle]].map(([label,value,Icon])=><MetricCard key={label} icon={Icon} label={label} value={value} delta="Sample library"/>)}
-    </div>
-    <Card title="Document library" icon={FileText}>
-      <div className="toolbar sample-toolbar"><div className="search small"><Search size={17}/><input aria-label="Search documents" placeholder="Search documents, borrowers, or loan IDs" value={query} onChange={e=>setQuery(e.target.value)}/></div><select aria-label="Document status" value={status} onChange={e=>setStatus(e.target.value)}>{['All','Verified','Under review','Action required'].map(s=><option key={s} value={s}>{s==='All'?'All statuses':s}</option>)}</select><span className="sample-count" aria-live="polite">{rows.length} documents</span></div>
-      <div className="table-wrap"><table><thead><tr><th>Document</th><th>Loan / borrower</th><th>Category</th><th>Status</th><th>Updated</th><th>Download</th></tr></thead><tbody>{rows.map(doc=><tr key={doc.id}><td><button className="text-link" onClick={()=>setSelected(doc)} aria-expanded={selected===doc} aria-controls="document-preview">{doc.name}<ChevronRight size={14}/></button></td><td>{doc.loan}<small className="sample-table-subtext">{doc.borrower}</small></td><td>{doc.category}</td><td><span className={`pill ${doc.status==='Verified'?'low':doc.status==='Action required'?'medium':'neutral'}`}>{doc.status}</span></td><td>{doc.date}</td><td><button className="icon-btn" aria-label={`Download ${doc.name}`} title="Download sample text file" onClick={()=>downloadSampleDocument(doc)}><Download size={18}/></button></td></tr>)}{!rows.length&&<tr><td colSpan={6} className="empty">No documents match these filters.</td></tr>}</tbody></table></div>
-    </Card>
-    {selected&&<section id="document-preview" className="sample-detail" aria-label="Document preview"><header><div><span className="eyebrow">{selected.id} / {selected.loan}</span><h2>{selected.name}</h2></div><button className="icon-btn" aria-label="Close document preview" onClick={()=>setSelected(null)}><X size={18}/></button></header><pre className="sample-document-body">{selected.body}</pre><button className="secondary" onClick={()=>downloadSampleDocument(selected)}><Download size={17}/>Download sample</button></section>}
-  </>;
 }
 
 const preferencesKey='agentic-lender.preferences.v1';
