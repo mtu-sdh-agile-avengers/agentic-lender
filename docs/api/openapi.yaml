@@ -116,6 +116,28 @@ paths:
           description: Caller is not a broker
       security:
       - HTTPBearer: []
+  /api/v1/users/brokers:
+    get:
+      tags:
+      - users
+      summary: Get Brokers
+      description: Returns mortgage brokers (uid, full name, email, phone) sorted by name, so an underwriter can see who sent
+        an application and contact them. Underwriting bank officers only.
+      operationId: get_brokers_api_v1_users_brokers_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/BrokerResponse'
+                type: array
+                title: Response Get Brokers Api V1 Users Brokers Get
+        '403':
+          description: Caller is not a bank officer
+      security:
+      - HTTPBearer: []
   /api/v1/loan-applications:
     post:
       tags:
@@ -784,13 +806,53 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/loan-applications/{loan_application_id}/funding:
+    post:
+      tags:
+      - blockchain
+      summary: Fund Loan Application
+      description: 'Records that the bank paid out an approved loan: the status becomes `Funded`, an audit record goes to
+        AuditRegistry and the LoanNote token is marked as funded. AL-Core moves no money itself. Only the assigned bank officer,
+        after the decision was sent to the blockchain (409 before that; not needed when the blockchain is switched off). Safe
+        to repeat.'
+      operationId: fund_loan_application_api_v1_loan_applications__loan_application_id__funding_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: loan_application_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Loan Application Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/FundingBody'
+              - type: 'null'
+              title: Data
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoanApplicationResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/loan-applications/{loan_application_id}/settlement/verification:
     get:
       tags:
       - blockchain
       summary: Verify Loan Application
       description: 'Checks every on-chain record of the application: the hash in AuditRegistry against the snapshot stored
-        in Firestore and, for the underwriting decision, against the snapshot rebuilt from the record as it is now. `status`
+        in Firestore and, for the decision and the payout, against the snapshot rebuilt from the record as it is now. `status`
         per record: `verified`, `changed` or `missing` (not on the chain AL-Core is connected to). Anyone who may see the
         application.'
       operationId: verify_loan_application_api_v1_loan_applications__loan_application_id__settlement_verification_get
@@ -1498,6 +1560,32 @@ components:
       - email
       - phone
       title: BorrowerInfoResponse
+    BrokerResponse:
+      properties:
+        uid:
+          type: string
+          title: Uid
+        fullName:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fullname
+        email:
+          type: string
+          title: Email
+        phone:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Phone
+      type: object
+      required:
+      - uid
+      - email
+      title: BrokerResponse
+      description: 'Item of the response body of `GET /api/v1/users/brokers`: who to contact about an application
+
+        (`uid` is the application''s `brokerId`).'
     ChainTxResponse:
       properties:
         txHash:
@@ -1650,6 +1738,21 @@ components:
       - automatic
       - votes
       title: DecisionResponse
+    FundingBody:
+      properties:
+        reference:
+          anyOf:
+          - type: string
+            maxLength: 140
+            minLength: 1
+          - type: 'null'
+          title: Reference
+          description: The bank's transfer reference
+          examples:
+          - SEPA-1042
+      type: object
+      title: FundingBody
+      description: Body of `POST .../funding` (optional).
     HTTPValidationError:
       properties:
         detail:
@@ -1766,6 +1869,10 @@ components:
         decision:
           anyOf:
           - $ref: '#/components/schemas/UnderwritingDecisionResponse'
+          - type: 'null'
+        funding:
+          anyOf:
+          - $ref: '#/components/schemas/LoanFundingResponse'
           - type: 'null'
         chain:
           anyOf:
@@ -1974,6 +2081,10 @@ components:
           anyOf:
           - $ref: '#/components/schemas/UnderwritingDecisionResponse'
           - type: 'null'
+        funding:
+          anyOf:
+          - $ref: '#/components/schemas/LoanFundingResponse'
+          - type: 'null'
         chain:
           anyOf:
           - $ref: '#/components/schemas/LoanChainResponse'
@@ -2025,6 +2136,30 @@ components:
       - latestAssessment
       title: LoanFileResponse
       description: 'Response of `GET /api/v1/loan-applications/{id}`: the application plus what the loan file page shows.'
+    LoanFundingResponse:
+      properties:
+        amount:
+          type: number
+          title: Amount
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        fundedBy:
+          type: string
+          title: Fundedby
+        fundedAt:
+          type: string
+          format: date-time
+          title: Fundedat
+      type: object
+      required:
+      - amount
+      - reference
+      - fundedBy
+      - fundedAt
+      title: LoanFundingResponse
     LtvGroup:
       type: string
       enum:

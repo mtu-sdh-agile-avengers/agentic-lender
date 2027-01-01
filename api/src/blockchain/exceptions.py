@@ -62,6 +62,11 @@ class InvalidLoanTransitionError(BlockchainError):
         )
 
 
+class FundingNotReadyError(BlockchainError):
+    def __init__(self, reason: str) -> None:
+        super().__init__(status.HTTP_409_CONFLICT, reason)
+
+
 class SettlementNotReadyError(BlockchainError):
     def __init__(self, application_id: str, reason: str) -> None:
         super().__init__(

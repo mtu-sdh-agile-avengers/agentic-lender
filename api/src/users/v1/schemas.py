@@ -72,3 +72,24 @@ class BankOfficerResponse(BaseSchema):
     @classmethod
     def from_model(cls, profile: UserProfileModel) -> Self:
         return cls(uid=profile.uid, full_name=profile.full_name, email=profile.email)
+
+
+class BrokerResponse(BaseSchema):
+    """
+    Item of the response body of `GET /api/v1/users/brokers`: who to contact about an application
+    (`uid` is the application's `brokerId`).
+    """
+
+    uid: str
+    full_name: str | None = None
+    email: str
+    phone: str | None = None
+
+    @classmethod
+    def from_model(cls, profile: UserProfileModel) -> Self:
+        return cls(
+            uid=profile.uid,
+            full_name=profile.full_name,
+            email=profile.email,
+            phone=profile.phone,
+        )

@@ -45,8 +45,19 @@ class UserService:
         Returns:
             list[UserProfileModel]: bank officers sorted by full name (officers without a name go last).
         """
-        officers = await self._repo.get_user_profiles_by_role(UserRole.BANK_OFFICER)
+        return await self._get_sorted_by_name(UserRole.BANK_OFFICER)
+
+    async def get_brokers(self) -> list[UserProfileModel]:
+        """Returns mortgage brokers, for the underwriters who work with them.
+
+        Returns:
+            list[UserProfileModel]: brokers sorted by full name (brokers without a name go last).
+        """
+        return await self._get_sorted_by_name(UserRole.BROKER)
+
+    async def _get_sorted_by_name(self, role: UserRole) -> list[UserProfileModel]:
+        profiles = await self._repo.get_user_profiles_by_role(role)
         return sorted(
-            officers,
-            key=lambda o: (o.full_name is None, (o.full_name or "").casefold(), o.uid),
+            profiles,
+            key=lambda p: (p.full_name is None, (p.full_name or "").casefold(), p.uid),
         )
