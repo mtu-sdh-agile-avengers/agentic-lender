@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canClaim, canRelease, canAssignUnderwriter, underwriterName, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
+  canClaim, canRelease, canAssignUnderwriter, canRemoveUnderwriter, underwriterName, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits,
   canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage, canFund, fundingErrorMessage,
   auditPackBlocker, auditPackFileName, auditPackErrorMessage,
@@ -33,6 +33,18 @@ test('the claiming broker assigns the underwriter, and can change them until the
   assert.equal(canAssignUnderwriter(claimed, 'another-broker'), false);
   assert.equal(canAssignUnderwriter({...claimed, bankOfficerId: OFFICER}, OFFICER), false);
   assert.equal(canAssignUnderwriter(unclaimed, undefined), false);
+});
+
+test('the broker or the underwriter can remove the underwriter until the decision', () => {
+  const assigned = {...claimed, bankOfficerId: OFFICER};
+  for (const uid of [BROKER, OFFICER]) {
+    assert.equal(canRemoveUnderwriter(assigned, uid), true);
+    assert.equal(canRemoveUnderwriter({...assigned, status: 'AI Deliberated'}, uid), true);
+    for (const status of ['Underwriter Approved', 'Funded', 'Closed']) assert.equal(canRemoveUnderwriter({...assigned, status}, uid), false);
+  }
+  assert.equal(canRemoveUnderwriter(assigned, 'someone-else'), false);
+  assert.equal(canRemoveUnderwriter(claimed, BROKER), false); // nobody to remove
+  assert.equal(canRemoveUnderwriter(unclaimed, null), false);
 });
 
 test('an underwriter without a name is shown by email', () => {

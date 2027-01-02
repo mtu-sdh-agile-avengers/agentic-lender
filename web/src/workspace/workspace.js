@@ -31,6 +31,17 @@ export function statusGroup(application) {
   return STATUS_GROUPS.find(group => group.status === application.status)?.key ?? 'applied';
 }
 
+// One page of a status group, in the shape of AL-Core's own pages.
+export function groupPage(applications, key, page, pageSize) {
+  const items = applications.filter(item => statusGroup(item) === key);
+  const totalPages = Math.ceil(items.length / pageSize);
+  const shown = Math.min(page, totalPages || 1);
+  return {
+    items: items.slice((shown - 1) * pageSize, shown * pageSize), page: shown, total: items.length, totalPages,
+    hasPrevious: shown > 1, hasNext: shown < totalPages,
+  };
+}
+
 export function statusCounts(applications) {
   return STATUS_GROUPS.map(group => ({...group, count: applications.filter(item => statusGroup(item) === group.key).length}));
 }
@@ -283,9 +294,13 @@ export const CUSTOM_SCENARIO = 'custom';
 export const scenarioKey = ({rate, price}) =>
   SCENARIOS.find(item => item.rate === Number(rate) && item.price === Number(price))?.key ?? CUSTOM_SCENARIO;
 
+const MAX_SELECTED = 300;
+const numberFrom = text => (String(text).trim() === '' ? NaN : Number(text));
+
 // The form works in percentage points, AL-Core in basis points. Same limits as AL-Core.
-export function scenarioRequest({rate, price}) {
-  const [points, percent] = [rate, price].map(value => (String(value).trim() === '' ? NaN : Number(value)));
+// `selected`: the applications to test; without it AL-Core tests every one that is not closed.
+export function scenarioRequest({rate, price, selected}) {
+  const [points, percent] = [rate, price].map(numberFrom);
   if (!Number.isFinite(points) || (points !== 0 && (points < 1 || points > 3))) {
     return {error: 'The interest rate change must be 0, or between 1 and 3 percentage points.'};
   }
@@ -293,7 +308,9 @@ export function scenarioRequest({rate, price}) {
     return {error: 'The home price change must be between -60% and 0%.'};
   }
   if (points === 0 && percent === 0) return {error: 'Change the interest rate, the home prices, or both.'};
-  return {body: {rateShockBps: Math.round(points * 100), priceChangePercent: percent}};
+  if (selected && !selected.length) return {error: 'Select at least one application, or test all of them.'};
+  if (selected?.length > MAX_SELECTED) return {error: `Select up to ${MAX_SELECTED} applications.`};
+  return {body: {rateShockBps: Math.round(points * 100), priceChangePercent: percent, ...(selected && {loanApplicationIds: selected})}};
 }
 
 export const scenarioLabel = ({rateShockBps, priceChangePercent}) => [
@@ -308,5 +325,49 @@ export function stressErrorMessage(error) {
     case 404: case 409: case 422: return 'There are no applications to test yet. Claimed or assigned applications that are not closed are included.';
     case 429: return 'Too many simulations. Please wait a minute and try again.';
     default: return 'The simulation did not run. Please try again.';
+  }
+}
+
+// --- property valuation (POST /api/v1/valuations) ----------------------------------------------
+
+export const COUNTIES = [
+  'Carlow', 'Cavan', 'Clare', 'Cork', 'Donegal', 'Dublin', 'Galway', 'Kerry', 'Kildare', 'Kilkenny', 'Laois', 'Leitrim', 'Limerick',
+  'Longford', 'Louth', 'Mayo', 'Meath', 'Monaghan', 'Offaly', 'Roscommon', 'Sligo', 'Tipperary', 'Waterford', 'Westmeath', 'Wexford', 'Wicklow',
+];
+export const PROPERTY_TYPES = ['Detached', 'Semi-D', 'Terrace', 'End of Terrace', 'Apartment', 'Bungalow', 'Townhouse', 'Duplex', 'Studio'];
+export const BER_RATINGS = ['A1', 'A2', 'A3', 'B1', 'B2', 'B3', 'C1', 'C2', 'C3', 'D1', 'D2', 'E1', 'E2', 'F', 'G'];
+
+// Same limits as AL-Core. The BER rating and the asking price ("350,000" is fine too) may be left empty.
+export function valuationRequest({county, propertyType, floorArea, bedrooms, bathrooms, ber, askingPrice}) {
+  const price = String(askingPrice).replace(/[€,\s]/g, '');
+  const [area, beds, baths] = [floorArea, bedrooms, bathrooms].map(numberFrom);
+  const whole = (value, low, high) => Number.isInteger(value) && value >= low && value <= high;
+  if (!county) return {error: 'Choose a county.'};
+  if (!propertyType) return {error: 'Choose a property type.'};
+  if (!(area >= 20 && area <= 600)) return {error: 'The floor area must be between 20 and 600 m².'};
+  if (!whole(beds, 1, 10)) return {error: 'Bedrooms must be a whole number from 1 to 10.'};
+  if (!whole(baths, 0, 10)) return {error: 'Bathrooms must be a whole number from 0 to 10.'};
+  if (price && !(Number(price) > 0)) return {error: 'The asking price must be a number above 0. Leave it empty if you do not know it.'};
+  return {body: {county, floorAreaM2: area, bedrooms: beds, bathrooms: baths, propertyType, ...(ber && {ber}), ...(price && {askingPrice: Number(price)})}};
+}
+
+// The same verdicts as the Fair-Price Checker in AL Mobile. AL-Core says what is overpriced (more than
+// 10% above the estimate); more than 5% below it is good value.
+export function priceVerdict({gapPercent, overvalued}) {
+  if (overvalued) return 'Looks overpriced';
+  return gapPercent < -5 ? 'Good value' : 'Fairly priced';
+}
+
+export const gapLabel = gapPercent => (gapPercent
+  ? `${Math.abs(gapPercent)}% ${gapPercent > 0 ? 'above' : 'below'} the estimate` : 'the same as the estimate');
+
+export function valuationErrorMessage(error) {
+  switch (error?.status) {
+    case 0: return error.message;
+    case 401: return 'Your session could not be verified. Please sign in again.';
+    case 422: return 'These details were not accepted. Check them and try again.';
+    case 429: return 'Too many valuations. Please wait a minute and try again.';
+    case 502: case 503: return 'The valuation model is not available right now. Please try again in a minute.';
+    default: return 'The property could not be valued. Please try again.';
   }
 }

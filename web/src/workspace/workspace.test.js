@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BROKER, OFFICER, applicationSummary, approvalRate, averageDecisionDays, documentCategory, fileSize, formatDays, formatRate,
-  monthlyActivity, nextStep, notifications, peopleSummary, riskCounts, scenarioKey, scenarioLabel, scenarioRequest,
-  searchWorkspace, statusCounts, statusGroup, timeAgo,
+  BROKER, OFFICER, applicationSummary, approvalRate, averageDecisionDays, documentCategory, fileSize, formatDays, formatRate, gapLabel, groupPage,
+  monthlyActivity, nextStep, notifications, peopleSummary, priceVerdict, riskCounts, scenarioKey, scenarioLabel, scenarioRequest,
+  searchWorkspace, statusCounts, statusGroup, timeAgo, valuationRequest,
 } from './workspace.js';
 
 const NOW = Date.parse('2027-01-10T12:00:00Z');
@@ -32,6 +32,20 @@ test('a closed application is declined or withdrawn', () => {
   assert.equal(statusGroup(withdrawn), 'withdrawn');
   const counts = Object.fromEntries(statusCounts([approved, declined, withdrawn, make('x')]).map(item => [item.key, item.count]));
   assert.deepEqual(counts, {applied: 1, deliberated: 0, approved: 1, funded: 0, declined: 1, withdrawn: 1});
+});
+
+test('closed applications are paged as declined or as withdrawn, never both', () => {
+  const closed = [declined, withdrawn, make('d2', {...declined, loanApplicationId: 'd2'}), make('d3', {...declined, loanApplicationId: 'd3'})];
+  const ids = page => page.items.map(item => item.loanApplicationId);
+  const first = groupPage(closed, 'declined', 1, 2);
+  assert.deepEqual(ids(first), ['declined', 'd2']);
+  assert.deepEqual([first.total, first.totalPages, first.hasPrevious, first.hasNext], [3, 2, false, true]);
+  const last = groupPage(closed, 'declined', 2, 2);
+  assert.deepEqual(ids(last), ['d3']);
+  assert.deepEqual([last.page, last.hasPrevious, last.hasNext], [2, true, false]);
+  assert.deepEqual(ids(groupPage(closed, 'withdrawn', 1, 2)), ['withdrawn']);
+  assert.deepEqual(ids(groupPage(closed, 'declined', 9, 2)), ['d3']); // a page that no longer exists
+  assert.deepEqual(groupPage([declined], 'withdrawn', 1, 2), {items: [], page: 1, total: 0, totalPages: 0, hasPrevious: false, hasNext: false});
 });
 
 test('the average time to a decision ignores undecided applications', () => {
@@ -125,6 +139,35 @@ test('scenarios: presets, limits and basis points', () => {
   }
   assert.equal(scenarioLabel({rateShockBps: 200, priceChangePercent: -20}), 'Rates +2 pts, home prices -20%');
   assert.equal(scenarioLabel({rateShockBps: 0, priceChangePercent: -20}), 'Rates unchanged, home prices -20%');
+});
+
+test('a scenario runs on every open application or only on the selected ones', () => {
+  const scenario = {rate: 2, price: -20};
+  assert.ok(!('loanApplicationIds' in scenarioRequest(scenario).body));
+  assert.deepEqual(scenarioRequest({...scenario, selected: ['a', 'b']}).body.loanApplicationIds, ['a', 'b']);
+  assert.ok(scenarioRequest({...scenario, selected: []}).error);
+  assert.ok(scenarioRequest({...scenario, selected: Array.from({length: 301}, (_, index) => `${index}`)}).error);
+  assert.ok(scenarioRequest({rate: 9, price: -20, selected: ['a']}).error);
+});
+
+test('a valuation request has numbers and leaves out what is unknown', () => {
+  const form = {county: 'Cork', propertyType: 'Semi-D', floorArea: '110', bedrooms: '3', bathrooms: '2', ber: 'B2', askingPrice: '€350,000'};
+  assert.deepEqual(valuationRequest(form).body,
+    {county: 'Cork', floorAreaM2: 110, bedrooms: 3, bathrooms: 2, propertyType: 'Semi-D', ber: 'B2', askingPrice: 350000});
+  const {body} = valuationRequest({...form, bathrooms: '0', ber: '', askingPrice: ' '});
+  assert.deepEqual(body, {county: 'Cork', floorAreaM2: 110, bedrooms: 3, bathrooms: 0, propertyType: 'Semi-D'});
+  for (const wrong of [{county: ''}, {propertyType: ''}, {floorArea: ''}, {floorArea: '19'}, {floorArea: '601'}, {bedrooms: '0'}, {bedrooms: '2.5'},
+    {bedrooms: '11'}, {bathrooms: ''}, {bathrooms: '11'}, {askingPrice: '0'}, {askingPrice: '-5'}, {askingPrice: 'about 300k'}]) {
+    assert.ok(valuationRequest({...form, ...wrong}).error, JSON.stringify(wrong));
+  }
+});
+
+test('an asking price gets the same verdict as in the mobile app', () => {
+  assert.equal(priceVerdict({gapPercent: 12, overvalued: true}), 'Looks overpriced');
+  assert.equal(priceVerdict({gapPercent: 8, overvalued: false}), 'Fairly priced');
+  assert.equal(priceVerdict({gapPercent: -5, overvalued: false}), 'Fairly priced');
+  assert.equal(priceVerdict({gapPercent: -6, overvalued: false}), 'Good value');
+  assert.deepEqual([12.3, -5.9, 0].map(gapLabel), ['12.3% above the estimate', '5.9% below the estimate', 'the same as the estimate']);
 });
 
 test('the application summary has the decision, the payout and the names', () => {

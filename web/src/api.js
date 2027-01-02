@@ -1,6 +1,7 @@
 // AL-Core REST client. Every request carries the signed-in user's Firebase ID token;
 // AL-Core verifies it and answers from Firestore. The token is never stored by us.
 import {getCurrentIdToken} from './authAPI.js';
+import {MESSAGE_PAGE_SIZE} from './messages/messages.js';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
@@ -60,8 +61,18 @@ export function listLoanApplications({page = 1, pageSize = 15, unclaimedOnly = f
   return apiRequest(`/api/v1/loan-applications?${params}`);
 }
 
-// GET /api/v1/loan-applications/{id}: one application. AL-Core answers 404 both when it
-// does not exist and when the caller may not see it (brokers may see unclaimed ones).
+// Every application that matches the filters, newest first (or the newest `maxPages` x 100).
+export async function listAllLoanApplications({maxPages = Infinity, ...filters} = {}) {
+  const pageSize = 100; // AL-Core's maximum
+  const first = await listLoanApplications({...filters, page: 1, pageSize});
+  const pages = Math.min(first.totalPages, maxPages);
+  const rest = await Promise.all(Array.from({length: Math.max(0, pages - 1)},
+    (_, index) => listLoanApplications({...filters, page: index + 2, pageSize})));
+  return {items: [first, ...rest].flatMap(page => page.items), total: first.total};
+}
+
+// GET /api/v1/loan-applications/{id}: one application. AL-Core answers 404 when it does not
+// exist and 403 when the caller may not see it (brokers may see unclaimed ones).
 export function getLoanApplication(id) {
   return apiRequest(`/api/v1/loan-applications/${encodeURIComponent(id)}`);
 }
@@ -88,6 +99,11 @@ export function listBrokers() {
 }
 export function assignUnderwriter(id, bankOfficerId) {
   return apiRequest(`${applicationPath(id)}/bank-officer`, {method: 'PUT', body: {bankOfficerId}});
+}
+// DELETE .../bank-officer: the broker or the underwriter takes the underwriter off the application.
+// An underwriter who does this can no longer open it.
+export function removeUnderwriter(id) {
+  return apiRequest(`${applicationPath(id)}/bank-officer`, {method: 'DELETE'});
 }
 
 // POST .../assessments: starts an AI committee run (assigned broker or underwriter only) and
@@ -132,16 +148,22 @@ export function getSettlementVerification(id) {
   return apiRequest(`${applicationPath(id)}/settlement/verification`);
 }
 
-// Stress tests over the caller's applications that are not closed. AL-Core saves every run; the list has
-// the totals, a single run also has the result for each application.
-export function runStressTest({rateShockBps, priceChangePercent}) {
-  return apiRequest('/api/v1/stress-tests', {method: 'POST', body: {rateShockBps, priceChangePercent}});
+// Stress tests over the caller's applications that are not closed, or only over `loanApplicationIds`.
+// AL-Core saves every run; the list has the totals, a single run also has the result for each application.
+export function runStressTest({rateShockBps, priceChangePercent, loanApplicationIds}) {
+  return apiRequest('/api/v1/stress-tests', {method: 'POST', body: {rateShockBps, priceChangePercent, loanApplicationIds}});
 }
 export function listStressTests() {
   return apiRequest('/api/v1/stress-tests?limit=10');
 }
 export function getStressTest(id) {
   return apiRequest(`/api/v1/stress-tests/${encodeURIComponent(id)}`);
+}
+
+// POST /api/v1/valuations: what the AI valuation model expects a property to sell for. With an `askingPrice`
+// the answer also says how far that price is from the estimate. Nothing is saved.
+export function requestValuation(property) {
+  return apiRequest('/api/v1/valuations', {method: 'POST', body: property});
 }
 
 // Conversations (ALG4-105). A borrower starts one from AL Mobile with their broker or underwriter;
@@ -157,14 +179,17 @@ export function listConversations() {
 export function openStaffConversation(applicationId) {
   return apiRequest('/api/v1/conversations', {method: 'POST', body: {loanApplicationId: applicationId}});
 }
-export function listMessages(conversationId) {
-  return apiRequest(`${conversationPath(conversationId)}/messages?limit=100`);
+// GET .../messages: the latest messages, oldest first, or the ones up to and including the time `before`.
+// That time can contain a "+", so it has to be encoded.
+export function listMessages(conversationId, before) {
+  const params = new URLSearchParams({limit: String(MESSAGE_PAGE_SIZE), ...(before && {before})});
+  return apiRequest(`${conversationPath(conversationId)}/messages?${params}`);
 }
 export function sendMessage(conversationId, text) {
   return apiRequest(`${conversationPath(conversationId)}/messages`, {method: 'POST', body: {text}});
 }
 
-// Errors from claim, release, assigning an underwriter, starting an assessment, and opening or sending a message.
+// Errors from claim, release, assigning or removing an underwriter, starting an assessment, and opening or sending a message.
 export function actionErrorMessage(error) {
   switch (error?.status) {
     case 0: return error.message;
@@ -178,7 +203,6 @@ export function actionErrorMessage(error) {
   }
 }
 
-export const LOAN_STATUSES = ['Applied', 'AI Deliberated', 'Underwriter Approved', 'Funded', 'Closed'];
 export const RISK_TIERS = ['Low', 'Medium', 'High'];
 export const LTV_GROUPS = {
   up_to_60: 'Up to 60%',
@@ -198,6 +222,11 @@ export function loanErrorMessage(error, fallback = 'Loan applications could not 
   }
 }
 
+// Opening one application: a removed underwriter gets 403, for example from a link in an old conversation.
+export const applicationErrorMessage = error => (error?.status === 403
+  ? 'You do not have access to this application. Only its broker and its underwriter can open it.'
+  : loanErrorMessage(error, 'The application could not be loaded. Please try again.'));
+
 export const ROLE_LABELS = {
   retail_borrower: 'Borrower',
   mortgage_broker: 'Mortgage Broker',
@@ -213,7 +242,7 @@ export function profileErrorMessage(error) {
     case 0: return error.message;
     case 401: return 'Your session could not be verified. Please sign in again.';
     case 404: return 'No profile exists for this account yet. Contact your administrator.';
-    case 429: return 'Too many requests. Please wait a moment.';
-    default: return 'Your profile could not be loaded. Please try again.';
+    case 429: return 'Too many requests. Please wait a moment and try again.';
+    default: return 'Something went wrong. Please try again.';
   }
 }

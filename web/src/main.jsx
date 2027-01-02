@@ -1,8 +1,8 @@
-import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
-  Home, FileText, Users, BarChart3, Settings, LogOut, Bell, Leaf, ChevronRight, AlertTriangle,
-  Building2, ShieldCheck, BrainCircuit, Download, Link2, Play, UserRoundCheck, Gauge, Menu, Clock3,
+  Home, FileText, Users, BarChart3, Settings, LogOut, Leaf, ChevronRight, AlertTriangle,
+  Building2, ShieldCheck, BrainCircuit, Download, Link2, Play, UserRoundCheck, UserRoundX, Gauge, Menu, Clock3,
   ArrowRight, ArrowLeft, CircleCheckBig, CircleX, ClipboardCheck, Sparkles, WalletCards, Save,
   RotateCcw, Blocks, MessageSquare, Send, Gavel, Mail
 } from 'lucide-react';
@@ -10,23 +10,25 @@ import './styles.css';
 import './aero.css';
 import {authConfigurationError} from './firebase.js';
 import {Hero, Card, KeyValueGrid, euro, formatPercent, formatDate, formatDateTime, riskPillClass, saveFile} from './ui.jsx';
-import {BROKER, documentCategory, fileSize, notifications, personName} from './workspace/workspace.js';
+import {BROKER, STATUS_GROUPS, documentCategory, fileSize, groupPage, notifications, personName} from './workspace/workspace.js';
 import {useWorkspace} from './workspace/useWorkspace.js';
 import {GlobalSearch, NotificationBell} from './workspace/TopbarTools.jsx';
-import {Dashboard, Resources, People, Analytics, Documents} from './workspace/pages.jsx';
+import {Dashboard, Resources, People, Analytics, Documents, StatusPill} from './workspace/pages.jsx';
 import {StressTest} from './workspace/StressTest.jsx';
+import {Valuation} from './workspace/Valuation.jsx';
 import {LedgerView, BlockchainExplorer} from './ledger/LedgerView.jsx';
 import {OnChainPanel, useOnChainCheck} from './ledger/OnChain.jsx';
 import {signIn, observeSession, logoutUser, resetPassword} from './authAPI.js';
 import {authErrorMessage} from './authErrors.js';
-import {getMyProfile, profileErrorMessage, roleLabel, listLoanApplications, getLoanApplication, loanErrorMessage, LOAN_STATUSES, RISK_TIERS, LTV_GROUPS,
-  claimLoanApplication, releaseLoanApplication, listUnderwriters, assignUnderwriter, requestAssessment, getLatestAssessment, actionErrorMessage,
+import {getMyProfile, profileErrorMessage, roleLabel, listLoanApplications, listAllLoanApplications, getLoanApplication, loanErrorMessage, RISK_TIERS, LTV_GROUPS,
+  applicationErrorMessage, claimLoanApplication, releaseLoanApplication, listUnderwriters, assignUnderwriter, removeUnderwriter,
+  requestAssessment, getLatestAssessment, actionErrorMessage,
   makeDecision, fundLoanApplication, downloadAuditPack,
   listConversations, openStaffConversation, listMessages, sendMessage, MAX_MESSAGE_LENGTH} from './api.js';
-import {STAFF, canMessageColleague, colleagueLabel, otherPerson, visibleConversations, unreadCount} from './messages/messages.js';
+import {STAFF, addLatest, addOlder, canMessageColleague, colleagueLabel, otherPerson, visibleConversations, unreadCount} from './messages/messages.js';
 import {VineLoader, useAuditAnimation, rememberStartedRun} from './assessment/VineLoader.jsx';
 import {useReducedMotion} from './reducedMotion.js';
-import {canClaim, canRelease, canAssignUnderwriter, underwriterName, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
+import {canClaim, canRelease, canAssignUnderwriter, canRemoveUnderwriter, underwriterName, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits,
   canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage, canFund, fundingErrorMessage,
   auditPackBlocker, auditPackFileName, auditPackErrorMessage} from './assessment/assessment.js';
@@ -43,13 +45,14 @@ const navItems = [
 ];
 
 // ALG4-68: AL-Web is for brokers and bank officers; borrowers use AL Mobile.
-const OVERVIEW_PAGES=['dashboard','people','analytics','documents'];
+const OVERVIEW_PAGES=['dashboard','people','analytics','documents','stress'];
 const BORROWER_ROLE='retail_borrower';
 const BORROWER_PORTAL_MESSAGE='This portal is for brokers and bank officers. Borrowers sign in on the AL Mobile app.';
 
 function App(){
   const [session,setSession]=useState({user:null,loading:!authConfigurationError,error:''});
   const [profile,setProfile]=useState({data:null,loading:false,error:''});
+  const [profileKey,setProfileKey]=useState(0); // "Try again" repeats the profile request
   // Kept apart from session.error, which the session observer clears on sign-out.
   const [portalNotice,setPortalNotice]=useState('');
   const [loggingOut,setLoggingOut]=useState(false);
@@ -59,7 +62,9 @@ function App(){
     document.documentElement.dataset.density=preferences.density;
     document.documentElement.dataset.reduceMotion=String(preferences.reduceMotion);
   },[preferences.density,preferences.reduceMotion]);
-  const [page,setPage] = useState('dashboard');
+  const [chosenPage,setPage] = useState('dashboard');
+  // The role decides what every page shows, so without a profile the error takes the page's place.
+  const page=profile.error?'profile-error':chosenPage;
   const [mobileOpen,setMobileOpen] = useState(false);
   // Kept here so "Back to pipeline" returns to the same tab, filters and page.
   const [pipelineQuery,setPipelineQuery] = useState(DEFAULT_PIPELINE_QUERY);
@@ -100,7 +105,8 @@ function App(){
   useEffect(()=>{
     if(!session.user){setProfile({data:null,loading:false,error:''});return;}
     let cancelled=false;
-    setProfile({data:null,loading:true,error:''});
+    // after "Try again" the message stays until the answer is in
+    setProfile(current=>({data:null,loading:true,error:current.error}));
     getMyProfile()
       .then(data=>{
         if(cancelled) return;
@@ -112,7 +118,7 @@ function App(){
       })
       .catch(error=>{if(!cancelled) setProfile({data:null,loading:false,error:profileErrorMessage(error)});});
     return ()=>{cancelled=true;};
-  },[session.user]);
+  },[session.user,profileKey]);
 
   const [conversations,setConversations]=useInbox(Boolean(profile.data)&&profile.data.role!==BORROWER_ROLE,page);
   const role=profile.data?.role;
@@ -123,7 +129,7 @@ function App(){
   // the overview pages start from fresh data; the last one stays visible while it loads
   useEffect(()=>{if(OVERVIEW_PAGES.includes(page)) workspace.refresh();},[page,workspace.refresh]);
 
-  // Opens a page on a given application, conversation, person, guide or pipeline filter.
+  // Opens a page on a given application, conversation, person, guide or pipeline filter (`status`: a key of STATUS_GROUPS).
   function open({page:next,id,view,status}){
     if(['loan','decision','audit'].includes(next)) setLoanId(id);
     if(next==='messages') setConversationId(id);
@@ -150,26 +156,30 @@ function App(){
     :<span>Signing out...</span>}</div>;
 
   return <div className="app-shell">
-    <Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} onLogout={handleLogout} loggingOut={loggingOut}
+    <Sidebar page={chosenPage} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} onLogout={handleLogout} loggingOut={loggingOut}
       unreadMessages={unreadCount(conversations)} role={role}/>
     <div className="main-shell">
-      <Topbar setMobileOpen={setMobileOpen} workspace={workspace} notices={notices} role={role} onOpen={open}
-        name={profile.data?.full_name||session.user.displayName||session.user.email||'Signed-in user'}
+      <Topbar setMobileOpen={setMobileOpen} workspace={workspace} notices={notices} role={role} onOpen={open} problem={profile.error||workspace.error}
+        name={profile.data?.fullName||session.user.displayName||session.user.email||'Signed-in user'}
         subtitle={profile.loading?'Loading profile...':profile.data?roleLabel(profile.data.role):'Signed in'}/>
       <main key={page} id="main-content" className="page-wrap">
         {logoutError&&<p className="auth-error" role="alert">Could not sign out. {logoutError}</p>}
-        {profile.error&&<p className="auth-error" role="alert">{profile.error}</p>}
-        {page==='dashboard' && <Dashboard workspace={workspace} notices={notices} role={role} name={profile.data?.full_name} onOpen={open}/>}
+        {page==='profile-error' && <Card className="page-problem" title="Your profile could not be loaded" icon={UserRoundCheck}><div className="empty" role="alert"><p>{profile.error}</p>
+          <div className="settings-action-buttons"><button className="secondary" disabled={profile.loading} onClick={()=>setProfileKey(key=>key+1)}>
+            <RotateCcw size={16}/>{profile.loading?'Trying again...':'Try again'}</button></div></div></Card>}
+        {page==='dashboard' && <Dashboard workspace={workspace} notices={notices} role={role} name={profile.data?.fullName} onOpen={open}/>}
         {page==='pipeline' && <Pipeline role={profile.data?.role} query={pipelineQuery} setQuery={setPipelineQuery}
           onOpenApplication={id=>{setLoanId(id);setPage('loan');}}/>}
         {page==='loan' && <LoanFile key={loanId} applicationId={loanId} currentUid={session.user.uid} role={role} names={names} onChanged={workspace.refresh}
-          onBack={()=>setPage('pipeline')} onOpenAudit={()=>setPage('audit')} onOpenSettlement={()=>setPage('decision')}
+          onBack={()=>setPage('pipeline')} onLeft={()=>{setLoanId(null);setPage('pipeline');}}
+          onOpenAudit={()=>setPage('audit')} onOpenSettlement={()=>setPage('decision')}
           onOpenConversation={id=>{setConversationId(id);setPage('messages');}}/>}
         {page==='audit' && <AuditPage key={loanId} applicationId={loanId} currentUid={session.user.uid}
           onOpenFile={()=>setPage('loan')} onOpenPipeline={()=>setPage('pipeline')}/>}
         {page==='messages' && <MessagesPage selectedId={conversationId} onSelect={setConversationId} onInbox={setConversations}
           onOpenApplication={id=>{setLoanId(id);setPage('loan');}}/>}
-        {page==='stress' && <StressTest onOpen={open}/>}
+        {page==='stress' && <StressTest workspace={workspace} onOpen={open}/>}
+        {page==='valuation' && <Valuation/>}
         {page==='decision' && <SettlementPage key={loanId} applicationId={loanId} currentUid={session.user.uid} onChanged={workspace.refresh}
           onOpenFile={()=>setPage('loan')} onOpenAudit={()=>setPage('audit')} onOpenPipeline={()=>setPage('pipeline')}/>}
         {page==='ledger' && <BlockchainExplorer Hero={Hero}/>}
@@ -193,6 +203,7 @@ function Sidebar({page,setPage,mobileOpen,setMobileOpen,onLogout,loggingOut,unre
           {unreadMessages>0&&<span className="nav-badge">{unreadMessages}<span className="visually-hidden"> unread</span></span>}</button>
         <button className={page==='audit'?'active':''} onClick={()=>{setPage('audit');setMobileOpen(false)}}><BrainCircuit size={19}/>AI Audit</button>
         <button className={page==='stress'?'active':''} onClick={()=>{setPage('stress');setMobileOpen(false)}}><Gauge size={19}/>Stress Testing</button>
+        <button className={page==='valuation'?'active':''} onClick={()=>{setPage('valuation');setMobileOpen(false)}}><Building2 size={19}/>Valuation</button>
         <button className={page==='decision'?'active':''} onClick={()=>{setPage('decision');setMobileOpen(false)}}><Link2 size={19}/>Settlement</button>
         <button className={page==='ledger'?'active':''} onClick={()=>{setPage('ledger');setMobileOpen(false)}}><Blocks size={19}/>Blockchain</button>
         <button className={page==='settings'?'active':''} onClick={()=>{setPage('settings');setMobileOpen(false)}}><Settings size={19}/><span>Settings</span></button>
@@ -204,11 +215,11 @@ function Sidebar({page,setPage,mobileOpen,setMobileOpen,onLogout,loggingOut,unre
   </>
 }
 
-function Topbar({setMobileOpen,name,subtitle,workspace,notices,role,onOpen}){
+function Topbar({setMobileOpen,name,subtitle,workspace,notices,role,onOpen,problem}){
   return <header className="topbar">
     <button className="icon-btn mobile-only" aria-label="Open menu" onClick={()=>setMobileOpen(true)}><Menu/></button>
-    <GlobalSearch workspace={workspace} role={role} onOpen={onOpen}/>
-    <div className="top-actions"><NotificationBell items={notices} loading={workspace.loading} onOpen={onOpen} onShow={workspace.refresh}/><div className="avatar" aria-hidden="true">{name.split(/\s+/).filter(Boolean).map(part=>part[0]).slice(0,2).join('')}</div><div className="user-meta"><strong>{name}</strong><span>{subtitle}</span></div></div>
+    <GlobalSearch workspace={workspace} role={role} onOpen={onOpen} problem={problem}/>
+    <div className="top-actions"><NotificationBell items={notices} loading={workspace.loading} problem={problem} onOpen={onOpen} onShow={workspace.refresh}/><div className="avatar" aria-hidden="true">{name.split(/\s+/).filter(Boolean).map(part=>part[0]).slice(0,2).join('')}</div><div className="user-meta"><strong>{name}</strong><span>{subtitle}</span></div></div>
   </header>
 }
 
@@ -258,6 +269,15 @@ function Login({sessionError,portalNotice,onSignInStart}){
 const PIPELINE_PAGE_SIZE=15;
 const DEFAULT_PIPELINE_QUERY={view:'mine',filters:{status:'',riskTier:'',ltvGroup:''},pageNumber:1};
 
+// Declined and withdrawn applications are both "Closed" in AL-Core, which cannot filter by the decision:
+// every closed one is loaded and the two are told apart here.
+async function loadPipelinePage({status,page,...filters}){
+  const group=STATUS_GROUPS.find(item=>item.key===status);
+  if(group?.status!=='Closed') return listLoanApplications({...filters,status:group?.status,page,pageSize:PIPELINE_PAGE_SIZE});
+  const closed=await listAllLoanApplications({...filters,status:'Closed'});
+  return groupPage(closed.items,status,page,PIPELINE_PAGE_SIZE);
+}
+
 function Pipeline({role,query,setQuery,onOpenApplication}){
   const isBroker=role==='mortgage_broker';
   const {view,filters,pageNumber}=query;
@@ -268,7 +288,7 @@ function Pipeline({role,query,setQuery,onOpenApplication}){
   useEffect(()=>{
     let cancelled=false;
     setResult(current=>({...current,loading:true,error:''}));
-    listLoanApplications({page:pageNumber,pageSize:PIPELINE_PAGE_SIZE,unclaimedOnly,...filters})
+    loadPipelinePage({page:pageNumber,unclaimedOnly,...filters})
       .then(data=>{if(!cancelled) setResult({loading:false,error:'',data});})
       .catch(error=>{if(!cancelled) setResult({loading:false,error:loanErrorMessage(error),data:null});});
     return ()=>{cancelled=true;};
@@ -291,7 +311,7 @@ function Pipeline({role,query,setQuery,onOpenApplication}){
         {isBroker&&<div className="sample-segments" role="group" aria-label="Which applications">
           {[['mine','My applications'],['unclaimed','Unclaimed']].map(([value,label])=><button key={value} aria-pressed={view===value} onClick={()=>changeView(value)}>{label}</button>)}
         </div>}
-        <select aria-label="Status" value={filters.status} onChange={e=>changeFilter('status',e.target.value)}><option value="">All statuses</option>{LOAN_STATUSES.map(s=><option key={s}>{s}</option>)}</select>
+        <select aria-label="Status" value={filters.status} onChange={e=>changeFilter('status',e.target.value)}><option value="">All statuses</option>{STATUS_GROUPS.map(group=><option key={group.key} value={group.key}>{group.label}</option>)}</select>
         <select aria-label="Risk" value={filters.riskTier} onChange={e=>changeFilter('riskTier',e.target.value)}><option value="">All risk tiers</option>{RISK_TIERS.map(r=><option key={r}>{r}</option>)}</select>
         <select aria-label="LTV" value={filters.ltvGroup} onChange={e=>changeFilter('ltvGroup',e.target.value)}><option value="">All LTV</option>{Object.entries(LTV_GROUPS).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
         <span className="sample-count" aria-live="polite">{result.data?`${result.data.total} application${result.data.total===1?'':'s'}`:''}</span>
@@ -308,7 +328,7 @@ function Pipeline({role,query,setQuery,onOpenApplication}){
             <td>{euro(r.loanAmount)}</td>
             <td>{formatPercent(r.ltv)}</td>
             <td><span className={riskPillClass(r.riskTier)}>{r.riskTier||'Not assessed'}</span></td>
-            <td><span className="pill neutral">{r.status}</span></td>
+            <td><StatusPill application={r}/></td>
             <td>{formatDate(r.createdAt)}</td>
           </tr>)}
           {!rows.length&&<tr><td colSpan={8} className="empty">{result.loading?'Loading applications...':emptyMessage}</td></tr>}
@@ -323,10 +343,11 @@ function Pipeline({role,query,setQuery,onOpenApplication}){
 }
 
 // One loan application from AL-Core (GET /api/v1/loan-applications/{id}).
-function LoanFile({applicationId,currentUid,role,names={},onChanged,onBack,onOpenAudit,onOpenSettlement,onOpenConversation}){
+function LoanFile({applicationId,currentUid,role,names={},onChanged,onBack,onLeft,onOpenAudit,onOpenSettlement,onOpenConversation}){
   const [reloadKey,setReloadKey]=useState(0);
   const [result,setResult]=useState({loading:Boolean(applicationId),error:'',data:null});
   const [action,setAction]=useState({pending:'',error:''});
+  const [leaving,setLeaving]=useState(false); // the underwriter is asked before they remove themself
 
   useEffect(()=>{
     if(!applicationId) return;
@@ -334,7 +355,7 @@ function LoanFile({applicationId,currentUid,role,names={},onChanged,onBack,onOpe
     setResult({loading:true,error:'',data:null});
     getLoanApplication(applicationId)
       .then(data=>{if(!cancelled) setResult({loading:false,error:'',data});})
-      .catch(error=>{if(!cancelled) setResult({loading:false,error:loanErrorMessage(error,'The application could not be loaded. Please try again.'),data:null});});
+      .catch(error=>{if(!cancelled) setResult({loading:false,error:applicationErrorMessage(error),data:null});});
     return ()=>{cancelled=true;};
   },[applicationId,reloadKey]);
 
@@ -344,7 +365,7 @@ function LoanFile({applicationId,currentUid,role,names={},onChanged,onBack,onOpe
   }
   const assessment=useLatestAssessment(applicationId,refreshApplication,result.data?.assessmentId);
 
-  // Claim / return: AL-Core answers with the updated application.
+  // Claim, return, assign or remove an underwriter: AL-Core answers with the updated application.
   async function runAction(kind,request){
     setAction({pending:kind,error:''});
     try {
@@ -353,6 +374,18 @@ function LoanFile({applicationId,currentUid,role,names={},onChanged,onBack,onOpe
       setResult(current=>({...current,data:{...current.data,...updated}}));
       setAction({pending:'',error:''});
       onChanged?.();
+    } catch(error){
+      setAction({pending:'',error:actionErrorMessage(error)});
+    }
+  }
+
+  // An underwriter who removes themself can no longer open the application, so they go back to the pipeline.
+  async function leave(){
+    setAction({pending:'remove',error:''});
+    try {
+      await removeUnderwriter(applicationId);
+      onChanged?.();
+      onLeft();
     } catch(error){
       setAction({pending:'',error:actionErrorMessage(error)});
     }
@@ -382,6 +415,7 @@ function LoanFile({applicationId,currentUid,role,names={},onChanged,onBack,onOpe
 
   const a=result.data;
   const p=a.propertySpec;
+  const underwriting=a.bankOfficerId===currentUid;
   // AL-Core returns user IDs; the names of the people on the other side come from the directory.
   const assignee=(uid,nobody)=>!uid?nobody:uid===currentUid?'You':names[uid]||'Assigned';
   const actor=uid=>uid==='system'?'System':uid===currentUid?'You':uid===a.borrowerId?'Borrower':names[uid]||(uid===a.brokerId?'Broker':uid===a.bankOfficerId?'Underwriter':'Team member');
@@ -425,15 +459,24 @@ function LoanFile({applicationId,currentUid,role,names={},onChanged,onBack,onOpe
         ]}/>
         {a.decision&&<div className="callout"><strong>Reason</strong><p>{a.decision.reason}</p>
           {a.decision.conditions.length>0&&<ul>{a.decision.conditions.map(condition=><li key={condition}>{condition}</li>)}</ul>}</div>}
-        {(canClaim(a,role)||canRelease(a,currentUid)||canMessageColleague(a,currentUid)||a.bankOfficerId===currentUid)&&<div className="settings-action-buttons card-actions">
+        {(canClaim(a,role)||canRelease(a,currentUid)||canMessageColleague(a,currentUid)||underwriting)&&<div className="settings-action-buttons card-actions">
           {canClaim(a,role)&&<button className="primary" disabled={!!action.pending} onClick={()=>runAction('claim',claimLoanApplication)}>
             <UserRoundCheck size={16}/>{action.pending==='claim'?'Claiming...':'Claim application'}</button>}
           {canRelease(a,currentUid)&&<button className="secondary" disabled={!!action.pending} onClick={()=>runAction('release',releaseLoanApplication)}>
             <RotateCcw size={16}/>{action.pending==='release'?'Returning...':'Return to unclaimed'}</button>}
-          {a.bankOfficerId===currentUid&&<button className={canDecide(a,currentUid)?'primary':'secondary'} onClick={onOpenSettlement}>
+          {underwriting&&<button className={canDecide(a,currentUid)?'primary':'secondary'} onClick={onOpenSettlement}>
             <Gavel size={16}/>{canDecide(a,currentUid)?'Make the decision':'Decision & settlement'}</button>}
           {canMessageColleague(a,currentUid)&&<button className="secondary" disabled={!!action.pending} onClick={messageColleague}>
             <MessageSquare size={16}/>{action.pending==='message'?'Opening...':`Message the ${colleagueLabel(a,currentUid)}`}</button>}
+          {canRemoveUnderwriter(a,currentUid)&&(underwriting
+            ?<button className="secondary" disabled={!!action.pending} aria-expanded={leaving} onClick={()=>setLeaving(!leaving)}><UserRoundX size={16}/>Remove me as underwriter</button>
+            :<button className="secondary" disabled={!!action.pending} onClick={()=>runAction('remove',removeUnderwriter)}>
+              <UserRoundX size={16}/>{action.pending==='remove'?'Removing...':'Remove underwriter'}</button>)}
+        </div>}
+        {leaving&&canRemoveUnderwriter(a,currentUid)&&<div className="callout" role="group" aria-label="Remove me as underwriter">
+          <strong>Remove yourself from this application?</strong><p>You will no longer be able to open it. Its broker can assign an underwriter again.</p>
+          <div className="settings-action-buttons"><button className="primary" disabled={!!action.pending} onClick={leave}>{action.pending==='remove'?'Removing...':'Yes, remove me'}</button>
+            <button className="secondary" autoFocus disabled={!!action.pending} onClick={()=>setLeaving(false)}>Cancel</button></div>
         </div>}
         {canAssignUnderwriter(a,currentUid)&&<AssignUnderwriter application={a} pending={action.pending}
           onAssign={underwriterId=>runAction('assign',id=>assignUnderwriter(id,underwriterId))}/>}
@@ -618,7 +661,7 @@ function AuditPage({applicationId,currentUid,onOpenFile,onOpenPipeline}){
     setApp({loading:true,error:'',data:null});
     getLoanApplication(applicationId)
       .then(data=>{if(!cancelled) setApp({loading:false,error:'',data});})
-      .catch(error=>{if(!cancelled) setApp({loading:false,error:loanErrorMessage(error,'The application could not be loaded. Please try again.'),data:null});});
+      .catch(error=>{if(!cancelled) setApp({loading:false,error:applicationErrorMessage(error),data:null});});
     return ()=>{cancelled=true;};
   },[applicationId,reloadKey]);
   function refreshApplication(){
@@ -810,11 +853,15 @@ function MessagesPage({selectedId,onSelect,onInbox,onOpenApplication}){
 }
 
 function ConversationThread({conversation,onOpenApplication,onActivity}){
-  const [state,setState]=useState({loading:true,error:'',messages:[]});
+  const [state,setState]=useState({loading:true,error:'',messages:[],more:false});
+  const [older,setOlder]=useState({loading:false,error:''});
+  const [news,setNews]=useState(''); // read out by screen readers; older messages are not
   const [draft,setDraft]=useState('');
   const [sending,setSending]=useState(false);
   const [sendError,setSendError]=useState('');
   const listRef=useRef(null);
+  const toEnd=useRef(null); // how far from its end the list was scrolled when older messages came in
+  const opened=useRef(false);
   const onActivityRef=useRef(onActivity);
   onActivityRef.current=onActivity;
   const mounted=useRef(true);
@@ -822,10 +869,22 @@ function ConversationThread({conversation,onOpenApplication,onActivity}){
 
   async function load(){
     try {
-      const messages=await listMessages(conversation.id); // also marks the conversation read
-      if(mounted.current) setState({loading:false,error:'',messages});
+      const page=await listMessages(conversation.id); // also marks the conversation read
+      if(mounted.current) setState(current=>({loading:false,error:'',...addLatest(current,page)}));
     } catch(error){
       if(mounted.current) setState(current=>({...current,loading:false,error:loanErrorMessage(error,'Messages could not be loaded. Please try again.')}));
+    }
+  }
+  async function loadOlder(){
+    setOlder({loading:true,error:''});
+    try {
+      const page=await listMessages(conversation.id,state.messages[0].createdAt);
+      if(!mounted.current) return;
+      toEnd.current=listRef.current.scrollHeight-listRef.current.scrollTop;
+      setState(current=>({...current,...addOlder(current,page)}));
+      setOlder({loading:false,error:''});
+    } catch(error){
+      if(mounted.current) setOlder({loading:false,error:loanErrorMessage(error,'Older messages could not be loaded. Please try again.')});
     }
   }
   useEffect(()=>{
@@ -833,9 +892,19 @@ function ConversationThread({conversation,onOpenApplication,onActivity}){
     const timer=setInterval(load,THREAD_POLL_MS);
     return ()=>clearInterval(timer);
   },[conversation.id]);
+  // A new message scrolls into view...
+  const newest=state.messages.at(-1);
   useEffect(()=>{
-    if(listRef.current) listRef.current.scrollTop=listRef.current.scrollHeight;
-  },[state.messages.length]);
+    if(!newest) return;
+    listRef.current.scrollTop=listRef.current.scrollHeight;
+    if(opened.current&&!newest.mine) setNews(`${otherPerson(conversation).name}: ${newest.text}`);
+    opened.current=true;
+  },[newest?.id]);
+  // ...and older ones are added above without moving the ones being read.
+  useLayoutEffect(()=>{
+    if(toEnd.current!==null) listRef.current.scrollTop=listRef.current.scrollHeight-toEnd.current;
+    toEnd.current=null;
+  },[state.messages]);
 
   async function send(event){
     event.preventDefault();
@@ -863,10 +932,14 @@ function ConversationThread({conversation,onOpenApplication,onActivity}){
     {state.error&&<p className="auth-error" role="alert">{state.error}</p>}
     {state.loading?<p className="sample-muted" role="status">Loading messages...</p>
       :!state.messages.length?<p className="sample-muted">No messages yet. {staff?`Write to the ${person.role.toLowerCase()} about this application.`:'Write a reply below.'}</p>
-      :<ol className="message-list" ref={listRef} aria-live="polite">{state.messages.map(message=><li key={message.id} className={message.mine?'mine':''}>
-        <span className="bubble">{message.text}</span>
-        <small>{message.mine?'You':person.name} · {formatDateTime(message.createdAt)}</small>
-      </li>)}</ol>}
+      :<ol className="message-list" ref={listRef}>
+        {state.more&&<li className="older">{older.error&&<p className="auth-error" role="alert">{older.error}</p>}
+          <button className="secondary" disabled={older.loading} onClick={loadOlder}>{older.loading?'Loading...':'Load older messages'}</button></li>}
+        {state.messages.map(message=><li key={message.id} className={message.mine?'mine':''}>
+          <span className="bubble">{message.text}</span>
+          <small>{message.mine?'You':person.name} · {formatDateTime(message.createdAt)}</small>
+        </li>)}</ol>}
+    <p className="visually-hidden" role="status">{news}</p>
     <form className="reply-form" onSubmit={send}>
       <label className="visually-hidden" htmlFor={`reply-${conversation.id}`}>Message to {person.name}</label>
       <textarea id={`reply-${conversation.id}`} rows={3} maxLength={MAX_MESSAGE_LENGTH} placeholder={`Write to ${person.name}...`} value={draft} onChange={event=>setDraft(event.target.value)} disabled={sending}/>
@@ -888,7 +961,7 @@ function SettlementPage({applicationId,currentUid,onChanged,onOpenFile,onOpenAud
     setApp({loading:true,error:'',data:null});
     getLoanApplication(applicationId)
       .then(data=>{if(!cancelled) setApp({loading:false,error:'',data});})
-      .catch(error=>{if(!cancelled) setApp({loading:false,error:loanErrorMessage(error,'The application could not be loaded. Please try again.'),data:null});});
+      .catch(error=>{if(!cancelled) setApp({loading:false,error:applicationErrorMessage(error),data:null});});
     return ()=>{cancelled=true;};
   },[applicationId,reloadKey]);
   function refreshApplication(){
@@ -1071,20 +1144,14 @@ function AuditPackCard({application,uid}){
 
 const preferencesKey='agentic-lender.preferences.v1';
 // Account details (name, email, role) come from AL-Core; only these local preferences are stored.
-const defaultPreferences={
-  organisation:'Agentic Lender',
-  applicationUpdates:true,documentRequests:true,weeklySummary:false,
-  density:'comfortable',reduceMotion:false,
-};
+const defaultPreferences={organisation:'Agentic Lender',density:'comfortable',reduceMotion:false};
 function loadPreferences(){
   try {
     const saved=JSON.parse(localStorage.getItem(preferencesKey));
     if(!saved||typeof saved!=='object') return {...defaultPreferences};
     const result={...defaultPreferences};
     if(typeof saved.organisation==='string'&&saved.organisation.trim()) result.organisation=saved.organisation.trim().slice(0,80);
-    for(const key of ['applicationUpdates','documentRequests','weeklySummary','reduceMotion']){
-      if(typeof saved[key]==='boolean') result[key]=saved[key];
-    }
+    if(typeof saved.reduceMotion==='boolean') result.reduceMotion=saved.reduceMotion;
     if(['comfortable','compact'].includes(saved.density)) result.density=saved.density;
     return result;
   } catch { return {...defaultPreferences}; }
@@ -1104,25 +1171,17 @@ function SettingsPage({preferences,onSave,profile}){
     onSave(next);setDraft(next);setError('');setNotice('Settings saved in this browser.');
   }
   return <>
-    <Hero eyebrow="Sample workspace" title="Settings" subtitle="Your profile, notification preferences, and workspace appearance." compact/>
+    <Hero eyebrow="Your account" title="Settings" subtitle="Your profile and how the workspace looks." compact/>
     <form className="settings-form" onSubmit={save}>
       <section className="settings-section" aria-labelledby="settings-profile-title">
         <div className="settings-section-title"><UserRoundCheck size={21}/><div><h2 id="settings-profile-title">Profile</h2><p>Account details from AL-Core. Organisation is saved in this browser.</p></div></div>
         <div className="settings-fields">
-          <label>Full name<input name="name" value={profile?.full_name||''} placeholder="Not set" readOnly/></label>
+          <label>Full name<input name="name" value={profile?.fullName||''} placeholder="Not set" readOnly/></label>
           <label>Email address<input name="email" type="email" value={profile?.email||''} readOnly/></label>
           <label>Phone<input name="phone" value={profile?.phone||''} placeholder="Not set" readOnly/></label>
           <label>Account role<input value={profile?roleLabel(profile.role):''} readOnly/></label>
           <label>Organisation<input name="organisation" autoComplete="organization" maxLength={80} required value={draft.organisation} onChange={e=>change('organisation',e.target.value)}/></label>
         </div>
-      </section>
-      <section className="settings-section" aria-labelledby="settings-notifications-title">
-        <div className="settings-section-title"><Bell size={21}/><div><h2 id="settings-notifications-title">Notifications</h2><p>Demo notification preferences.</p></div></div>
-        <div className="settings-options">{[
-          ['applicationUpdates','Application updates','Decisions and changes to application status.'],
-          ['documentRequests','Document requests','Missing documents and verification requests.'],
-          ['weeklySummary','Weekly summary','A weekly overview of pipeline activity.'],
-        ].map(([key,title,description])=><label className="settings-toggle" key={key}><span><strong>{title}</strong><small>{description}</small></span><input type="checkbox" role="switch" checked={draft[key]} onChange={e=>change(key,e.target.checked)} aria-label={title}/></label>)}</div>
       </section>
       <section className="settings-section" aria-labelledby="settings-workspace-title">
         <div className="settings-section-title"><Settings size={21}/><div><h2 id="settings-workspace-title">Workspace</h2><p>Display and motion preferences.</p></div></div>

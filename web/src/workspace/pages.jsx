@@ -25,7 +25,7 @@ function WorkspaceState({workspace}) {
   return workspace.loading ? <Card><p className="sample-muted" role="status">Loading your applications...</p></Card> : null;
 }
 
-function StatusPill({application}) {
+export function StatusPill({application}) {
   const group = statusGroup(application);
   return <span className={`pill ${group === 'declined' ? 'high' : group === 'approved' || group === 'funded' ? 'low' : 'neutral'}`}>
     {STATUS_GROUPS.find(item => item.key === group).label}</span>;
@@ -70,7 +70,7 @@ export function Dashboard({workspace, notices, role, name, onOpen}) {
         <div className="loan-status-layout">
           <StatusDonut counts={counts}/>
           <div className="loan-status-legend" role="group" aria-label="Applications by status">
-            {counts.map(item => <button className="loan-status-row" key={item.key} disabled={!item.count} onClick={() => onOpen({page: 'pipeline', status: item.status})}>
+            {counts.map(item => <button className="loan-status-row" key={item.key} disabled={!item.count} onClick={() => onOpen({page: 'pipeline', status: item.key})}>
               <span className={`legend-dot status-${item.key}`}/><span>{item.label}</span><strong>{item.count}</strong></button>)}
           </div>
         </div>

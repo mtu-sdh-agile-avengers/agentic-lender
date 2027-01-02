@@ -23,7 +23,8 @@ function useDismiss(ref, open, close) {
   }, [open, ref]);
 }
 
-export function GlobalSearch({workspace, role, onOpen}) {
+// `problem`: why there is nothing to search, when the profile or the applications could not be loaded
+export function GlobalSearch({workspace, role, onOpen, problem}) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -65,7 +66,7 @@ export function GlobalSearch({workspace, role, onOpen}) {
           ? `${result.id.slice(0, 8)} · ${euro(result.application.loanAmount)} · ${result.application.status}${!result.application.brokerId ? ' · unclaimed' : ''}`
           : `${role === BROKER ? 'Underwriter' : 'Broker'} · ${result.person.email}`}</span>
       </li>)}</ul>
-      {!results.length && <p role="status">{workspace.loading ? 'Loading your applications...' : `Nothing found for "${query.trim()}".`}</p>}
+      {!results.length && <p role="status">{problem || (workspace.loading ? 'Loading your applications...' : `Nothing found for "${query.trim()}".`)}</p>}
     </div>}
   </div>;
 }
@@ -80,7 +81,7 @@ export function NoticeList({items, onOpen}) {
   </li>)}</ul>;
 }
 
-export function NotificationBell({items, loading, onOpen, onShow}) {
+export function NotificationBell({items, loading, problem, onOpen, onShow}) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useDismiss(ref, open, () => setOpen(false));
@@ -92,7 +93,7 @@ export function NotificationBell({items, loading, onOpen, onShow}) {
       <h2>Notifications</h2>
       {items.length
         ? <NoticeList items={items} onOpen={target => { setOpen(false); onOpen(target); }}/>
-        : <p role="status">{loading ? 'Loading...' : 'You are all caught up.'}</p>}
+        : <p role="status">{problem || (loading ? 'Loading...' : 'You are all caught up.')}</p>}
     </section>}
   </div>;
 }
