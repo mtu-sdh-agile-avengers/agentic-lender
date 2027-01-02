@@ -35,6 +35,30 @@ export function visibleConversations(conversations, selectedId) {
   return (conversations || []).filter(conversation => conversation.lastMessagePreview || conversation.id === selectedId);
 }
 
+// --- paging ------------------------------------------------------------------------------------
+
+export const MESSAGE_PAGE_SIZE = 100; // AL-Core's maximum
+
+const notIn = (messages, page) => {
+  const ids = new Set(messages.map(message => message.id));
+  return page.filter(message => !ids.has(message.id));
+};
+
+// Both work on {messages, more}: what is loaded, oldest first, and whether older ones may exist.
+
+// The latest page, asked for again every few seconds. Older messages stay loaded, unless a whole page is
+// new: then messages in between would be missing, so the list starts again from this page.
+export function addLatest({messages, more}, page) {
+  const added = notIn(messages, page);
+  return added.length === MESSAGE_PAGE_SIZE ? {messages: page, more: true} : {messages: [...messages, ...added], more};
+}
+
+// The page before the oldest loaded message. AL-Core returns that message again, so it is left out.
+export function addOlder({messages}, page) {
+  const added = notIn(messages, page);
+  return {messages: [...added, ...messages], more: added.length > 0 && page.length === MESSAGE_PAGE_SIZE};
+}
+
 export function unreadCount(conversations) {
   return (conversations || []).filter(conversation => conversation.unread).length;
 }

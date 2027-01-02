@@ -4,14 +4,36 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Clock3, FileText, Gauge, Home, LineChart, Play, ShieldCheck, TrendingUp, WalletCards} from 'lucide-react';
 import {getStressTest, listStressTests, runStressTest} from '../api.js';
 import {Card, Hero, MetricCard, euro, formatDateTime} from '../ui.jsx';
-import {CUSTOM_SCENARIO, SCENARIOS, scenarioKey, scenarioLabel, scenarioRequest, stressErrorMessage} from './workspace.js';
+import {CUSTOM_SCENARIO, SCENARIOS, STATUS_GROUPS, scenarioKey, scenarioLabel, scenarioRequest, statusGroup, stressErrorMessage} from './workspace.js';
 
 const MEASURES = {
   dti: {label: 'Debt-to-income', base: 'baseDtiPercent', stressed: 'stressedDtiPercent', limitLabel: limit => `Limit ${limit}%`},
   ltv: {label: 'Loan-to-value', base: 'baseLtvPercent', stressed: 'stressedLtvPercent', limitLabel: () => 'Loan equals the home’s value'},
 };
 const CHART_ROWS = 12;
-const share = (count, total) => (total ? `${Math.round(count / total * 100)}% of the portfolio` : 'No applications');
+const share = (count, total) => (total ? `${Math.round(count / total * 100)}% of those tested` : 'No applications');
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+// Which applications to test: every one that is not closed, or the ones ticked in the list.
+function PortfolioChoice({workspace, offered, selected, onSelect, onlySelected, setOnlySelected}) {
+  const all = offered.map(item => item.loanApplicationId);
+  const toggle = id => onSelect(selected.includes(id) ? selected.filter(other => other !== id) : [...selected, id]);
+  return <fieldset className="stress-portfolio"><legend>Applications to test</legend>
+    <div className="sample-segments">
+      <button type="button" aria-pressed={!onlySelected} onClick={() => setOnlySelected(false)}>All open applications</button>
+      <button type="button" aria-pressed={onlySelected} onClick={() => setOnlySelected(true)}>Selected applications</button>
+    </div>
+    {onlySelected && (offered.length ? <>
+      <div className="pick-list">{offered.map(item => <label key={item.loanApplicationId}>
+        <input type="checkbox" checked={selected.includes(item.loanApplicationId)} onChange={() => toggle(item.loanApplicationId)}/>
+        <span><strong>{item.borrowerFullName || 'Unknown borrower'}</strong>
+          <small>{[item.loanApplicationId.slice(0, 8), item.propertySpec.county, euro(item.loanAmount), STATUS_GROUPS.find(group => group.key === statusGroup(item)).label].join(' · ')}</small></span>
+      </label>)}</div>
+      <p className="sample-muted">{selected.length} of {offered.length} selected. <button type="button" className="text-link" onClick={() => onSelect(selected.length === all.length ? [] : all)}>
+        {selected.length === all.length ? 'Clear the selection' : 'Select all'}</button></p>
+    </> : <p className="sample-muted" role="status">{workspace.error || (workspace.loading ? 'Loading your applications...' : 'You have no open applications to test yet.')}</p>)}
+  </fieldset>;
+}
 
 function StressChart({run}) {
   const [measure, setMeasure] = useState('dti');
@@ -42,11 +64,11 @@ function Result({run, onOpen}) {
     <div className="four-col-grid sample-metrics stress-metrics">
       <MetricCard icon={ShieldCheck} label="Can no longer repay" value={summary.notAffordableCount} delta={share(summary.notAffordableCount, total)}/>
       <MetricCard icon={Home} label="Negative equity" value={summary.negativeEquityCount} delta={share(summary.negativeEquityCount, total)}/>
-      <MetricCard icon={WalletCards} label="Loans at risk" value={euro(summary.exposureAtRisk)} delta={`${affected} of ${total} application${total === 1 ? '' : 's'}`}/>
+      <MetricCard icon={WalletCards} label="Loans at risk" value={euro(summary.exposureAtRisk)} delta={`${affected} of ${plural(total, 'application')}`}/>
       <MetricCard icon={TrendingUp} label="Extra repayments" value={euro(results.reduce((sum, row) => sum + row.stressedRepayment - row.baseRepayment, 0))} delta="Per month, all borrowers together"/>
     </div>
     <Card title="Portfolio Performance Under Stress Scenario" icon={LineChart}>
-      <p className="sample-muted">{scenarioLabel(run)}. Calculated from a {run.baseRatePercent}% interest rate on {formatDateTime(run.createdAt)}.</p>
+      <p className="sample-muted">{scenarioLabel(run)}, for {run.loanApplicationIds ? plural(total, 'selected application') : 'all open applications'}. Calculated from a {run.baseRatePercent}% interest rate on {formatDateTime(run.createdAt)}.</p>
       <StressChart run={run}/>
     </Card>
     <Card title="Affected applications" icon={FileText}><div className="table-wrap"><table><thead><tr><th>Application</th><th>Borrower</th><th>Loan amount</th><th>Repayment per month</th><th>Debt-to-income</th><th>Loan-to-value</th><th>Result</th></tr></thead><tbody>
@@ -59,8 +81,10 @@ function Result({run, onOpen}) {
   </>;
 }
 
-export function StressTest({onOpen}) {
+export function StressTest({workspace, onOpen}) {
   const [form, setForm] = useState({rate: SCENARIOS[0].rate, price: SCENARIOS[0].price});
+  const [onlySelected, setOnlySelected] = useState(false);
+  const [ticked, setTicked] = useState([]);
   const [pending, setPending] = useState('');
   const [error, setError] = useState('');
   const [run, setRun] = useState(null);
@@ -80,9 +104,11 @@ export function StressTest({onOpen}) {
       if (mounted.current) setPending('');
     }
   }
+  const offered = workspace.applications.filter(item => item.status !== 'Closed');
+  const selected = ticked.filter(id => offered.some(item => item.loanApplicationId === id));
   async function simulate(event) {
     event.preventDefault();
-    const {body, error: problem} = scenarioRequest(form);
+    const {body, error: problem} = scenarioRequest({...form, selected: onlySelected ? selected : undefined});
     if (problem) { setError(problem); return; }
     await load('run', () => runStressTest(body));
     loadHistory();
@@ -90,8 +116,10 @@ export function StressTest({onOpen}) {
   const key = scenarioKey(form);
   return <>
     <Hero eyebrow="Stress testing" title="Macro Stress-Testing Simulator" subtitle="See what higher interest rates and falling home prices would do to your applications." compact/>
+    <div role="status" aria-live="polite" className="visually-hidden">{run ? `Simulation ready: ${run.summary.notAffordableCount} can no longer repay, ${run.summary.negativeEquityCount} in negative equity.` : ''}</div>
     <Card title="Scenario Controls" icon={Gauge}>
       <form className="control-grid" onSubmit={simulate} noValidate>
+        <PortfolioChoice workspace={workspace} offered={offered} selected={selected} onSelect={setTicked} onlySelected={onlySelected} setOnlySelected={setOnlySelected}/>
         <label>Economic scenario<select value={key} onChange={event => { const next = SCENARIOS.find(item => item.key === event.target.value); if (next) setForm({rate: next.rate, price: next.price}); }}>
           {SCENARIOS.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}{key === CUSTOM_SCENARIO && <option value={CUSTOM_SCENARIO}>Custom</option>}</select></label>
         <label>Interest rate change (percentage points)<input type="number" min="0" max="3" step="0.25" value={form.rate} onChange={event => setForm({...form, rate: event.target.value})}/></label>
@@ -100,11 +128,10 @@ export function StressTest({onOpen}) {
       </form>
       {error && <p className="auth-error" role="alert">{error}</p>}
     </Card>
-    <div role="status" aria-live="polite" className="visually-hidden">{run ? `Simulation ready: ${run.summary.notAffordableCount} can no longer repay, ${run.summary.negativeEquityCount} in negative equity.` : ''}</div>
-    {run ? <Result run={run} onOpen={onOpen}/> : <Card><p className="sample-muted">Choose a scenario and run the simulation. It tests every application of yours that is not closed.</p></Card>}
+    {run ? <Result run={run} onOpen={onOpen}/> : <Card><p className="sample-muted">Choose the applications and a scenario, then run the simulation. Closed applications are not tested.</p></Card>}
     {history.length > 0 && <Card title="Previous simulations" icon={Clock3}><ul className="stress-history">{history.map(item => <li key={item.stressTestId}>
       <button aria-current={run?.stressTestId === item.stressTestId} disabled={Boolean(pending)} onClick={() => load(item.stressTestId, () => getStressTest(item.stressTestId))}>
-        <strong>{scenarioLabel(item)}</strong><span>{item.summary.notAffordableCount} cannot repay · {item.summary.negativeEquityCount} in negative equity · {euro(item.summary.exposureAtRisk)} at risk</span>
+        <strong>{scenarioLabel(item)}</strong><span>{plural(item.summary.applicationsTested, 'application')} · {item.summary.notAffordableCount} cannot repay · {item.summary.negativeEquityCount} in negative equity · {euro(item.summary.exposureAtRisk)} at risk</span>
         <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time></button></li>)}</ul></Card>}
   </>;
 }

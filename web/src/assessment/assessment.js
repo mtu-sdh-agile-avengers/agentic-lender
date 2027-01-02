@@ -21,6 +21,12 @@ export function canAssignUnderwriter(application, uid) {
   return Boolean(uid) && application?.brokerId === uid && isOpen(application);
 }
 
+// Until the decision is made, the broker or the underwriter may take the underwriter off the application.
+export function canRemoveUnderwriter(application, uid) {
+  return Boolean(uid && application?.bankOfficerId) && isOpen(application)
+    && (application.brokerId === uid || application.bankOfficerId === uid);
+}
+
 // "Orla Officer", or the email address of an underwriter without a name.
 export const underwriterName = underwriter => underwriter?.fullName?.trim() || underwriter?.email || 'Underwriter';
 

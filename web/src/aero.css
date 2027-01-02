@@ -45,6 +45,15 @@ body { background: var(--bg); }
 }
 .sidebar-quote { color: #487761; border-top-color: #c6dfd5; }
 
+/* On a low screen the quote makes room for the menu, and the menu scrolls if it still does not fit. */
+.sidebar { overflow: hidden auto; scrollbar-width: thin; }
+@media (max-height: 730px) {
+    .sidebar-quote { display: none; }
+    .logout { margin-top: auto; }
+    .sidebar nav { margin-bottom: 6px; }
+    .sidebar nav button { min-height: 38px; }
+}
+
 .topbar {
     background: rgba(252, 255, 251, .9);
     border-bottom-color: #dfe8dc;
@@ -320,6 +329,7 @@ html[data-reduce-motion="true"], html[data-reduce-motion="true"] *, html[data-re
 .loan-header { flex-wrap: wrap; }
 .loan-header-actions { margin-left: auto; }
 .empty .settings-action-buttons { justify-content: center; }
+.page-problem { margin-top: 18px; }
 .status-history li { grid-template-columns: 175px 170px 1fr; }
 .status-history li::before { left: 160px; }
 @media (max-width: 760px) {
@@ -366,6 +376,7 @@ html[data-reduce-motion="true"], html[data-reduce-motion="true"] *, html[data-re
 .message-list { list-style: none; margin: 0; padding: 0 4px 0 0; display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; }
 .message-list li { display: flex; flex-direction: column; align-items: flex-start; max-width: 80%; }
 .message-list li.mine { align-self: flex-end; align-items: flex-end; }
+.message-list li.older { align-self: center; align-items: center; max-width: none; }
 .message-list .bubble { padding: 10px 14px; border-radius: 14px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-list li.mine .bubble { background: var(--forest); color: #fff; }
 .message-list small { margin-top: 3px; color: var(--muted); font-size: 11px; }
@@ -461,6 +472,15 @@ button.loan-status-row:not(:disabled):hover, .person-row:hover { background: #f0
 .sample-risk-list li .sample-risk-track span.risk-none { background: #93a399; }
 
 /* Stress testing */
+.stress-portfolio { grid-column: 1 / -1; min-width: 0; margin: 0 0 4px; padding: 0; border: 0; }
+.stress-portfolio legend { margin-bottom: 6px; padding: 0; font-size: 13px; }
+.stress-portfolio .sample-segments { width: fit-content; }
+.stress-portfolio p { margin: 10px 0 0; }
+.pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 6px; max-height: 260px; margin-top: 10px; overflow-y: auto; }
+.pick-list label { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.pick-list label:hover { background: #f4f9f2; }
+.pick-list input { flex-shrink: 0; width: 17px; height: 17px; margin: 0; accent-color: #347c43; }
+.pick-list small { display: block; margin-top: 2px; color: var(--muted); }
 .stress-metrics { margin-top: 18px; }
 .stress-measure { flex-wrap: wrap; margin: 12px 0; }
 .stress-measure .chart-legend { margin: 0; }
@@ -488,3 +508,10 @@ button.loan-status-row:not(:disabled):hover, .person-row:hover { background: #f0
     .stress-history button { grid-template-columns: minmax(0, 1fr); }
     .stress-history span, .stress-history time { grid-row: auto; }
 }
+
+/* Property valuation */
+.valuation-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.valuation-metrics { margin-top: 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.valuation-metrics .metric-card strong { font-size: 24px; }
+@media (max-width: 1100px) { .valuation-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .valuation-form, .valuation-metrics { grid-template-columns: minmax(0, 1fr); } }
