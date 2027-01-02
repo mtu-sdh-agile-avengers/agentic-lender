@@ -58,8 +58,8 @@ _DECISION_EVENTS = {
 }
 
 # AL-Core runs as a single replica, so a process-wide lock is enough to stop two clicks on
-# "Send to blockchain" from racing between the idempotency check and the write.
-_settlement_lock = asyncio.Lock()
+# "Send to blockchain" (or "Mark as funded") from racing between the idempotency check and the write.
+settlement_lock = asyncio.Lock()
 
 
 def build_decision_snapshot(
@@ -136,7 +136,7 @@ class SettlementService:
             SettlementNotReadyError: no decision or no finished assessment yet.
             BlockchainError: the node or the contract refused (see src.blockchain.exceptions).
         """
-        async with _settlement_lock:
+        async with settlement_lock:
             application = await self._get(current_user, application_id)
             if application.bank_officer_id != current_user.uid:
                 raise LoanApplicationAccessError(application_id)
@@ -180,7 +180,7 @@ class SettlementService:
         For each record kept in `chain.audit_entries`:
             * the hash in AuditRegistry (the source of truth),
             * the SHA-256 of the snapshot text stored next to it in Firestore,
-            * for decisions, the SHA-256 of the snapshot rebuilt from the record AS IT IS NOW,
+            * for decisions and payouts, the SHA-256 of the snapshot rebuilt from the record AS IT IS NOW,
               so a later edit of the application, the assessment or the decision shows up.
         """
         application = await self._get(current_user, application_id)
@@ -244,12 +244,19 @@ class SettlementService:
     async def _current_hash(
         self, application: LoanApplicationModel, entry: AuditEntryModel
     ) -> str | None:
-        """SHA-256 of the decision snapshot rebuilt from the stored data as it is now.
+        """SHA-256 of the decision or funding snapshot rebuilt from the stored data as it is now.
 
-        None for events that are not decisions. If the decision or its assessment can no
+        None for other events. If the decision or its assessment can no
         longer be read, the record has changed: the hash of an empty snapshot is returned,
         which never matches.
         """
+        if entry.event == AuditEventType.FUNDED.name.lower():
+            # imported here: funding.py uses this module
+            from src.blockchain.funding import build_funding_snapshot
+
+            if application.funding is None:
+                return to_hex(sha256_text(""))
+            return to_hex(doc_hash(build_funding_snapshot(application)))
         if entry.event not in _DECISION_EVENTS:
             return None
         try:

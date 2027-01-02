@@ -167,7 +167,7 @@ class AuditCheckModel(BaseModel):
     current_hash: (
         str | None
     )  # SHA-256 of the snapshot rebuilt from the record as it is now;
-    # None for events whose snapshot AL-Core cannot rebuild (only decisions can be)
+    # None for events whose snapshot AL-Core cannot rebuild (only decisions and payouts can be)
     status: AuditCheckStatus
 
 

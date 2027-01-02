@@ -16,6 +16,14 @@ export function canRelease(application, uid) {
   return Boolean(uid) && application?.brokerId === uid && !application?.bankOfficerId && isOpen(application);
 }
 
+// The claiming broker chooses the underwriter (and may change them) until the decision is made.
+export function canAssignUnderwriter(application, uid) {
+  return Boolean(uid) && application?.brokerId === uid && isOpen(application);
+}
+
+// "Orla Officer", or the email address of an underwriter without a name.
+export const underwriterName = underwriter => underwriter?.fullName?.trim() || underwriter?.email || 'Underwriter';
+
 // Only the assigned broker or underwriter may start the AI committee, while the application is open.
 export function canRunAssessment(application, uid) {
   return Boolean(uid) && (application?.brokerId === uid || application?.bankOfficerId === uid) && isOpen(application);
@@ -36,6 +44,26 @@ export function decisionBlocker(application, uid) {
   if (application.bankOfficerId !== uid) return 'Only the underwriter assigned to this application can make the decision.';
   if (application.status !== 'AI Deliberated') return 'The AI committee has to assess the application first.';
   return '';
+}
+
+// After the decision is on the blockchain, the underwriter records that the bank paid out the loan.
+export function canFund(application, uid) {
+  return Boolean(uid) && application?.bankOfficerId === uid && application?.status === 'Underwriter Approved';
+}
+
+export function fundingErrorMessage(error) {
+  switch (error?.status) {
+    case 0: return error.message;
+    case 401: return 'Your session could not be verified. Please sign in again.';
+    case 403: return 'Only the underwriter assigned to this application can mark it as funded.';
+    case 404: return 'This application was not found, or you no longer have access to it.';
+    case 409: return typeof error.detail === 'string' ? `${error.detail}.` : 'This loan cannot be funded yet.';
+    case 422: return 'The transfer reference can have up to 140 characters.';
+    case 429: return 'Too many requests. Please wait a moment and try again.';
+    case 502: return 'The blockchain transaction failed, so the loan is not marked as funded. Please try again.';
+    case 503: return 'The blockchain is not available right now, so the loan is not marked as funded. Please try again.';
+    default: return 'The loan could not be marked as funded. Please try again.';
+  }
 }
 
 // A starting point for the underwriter's form: the AI's verdict, or the risk tier when the models

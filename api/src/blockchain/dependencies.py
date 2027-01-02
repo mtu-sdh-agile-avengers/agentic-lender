@@ -6,6 +6,7 @@ from loguru import logger
 
 from src.assessments.repository import AssessmentFirestoreRepository
 from src.blockchain.exceptions import LedgerNotConfiguredError, LedgerUnavailableError
+from src.blockchain.funding import FundingService
 from src.blockchain.gateway import Web3LedgerGateway, load_deployment
 from src.blockchain.service import LedgerService
 from src.blockchain.settlement import SettlementService
@@ -78,3 +79,15 @@ def get_settlement_service(
 
 
 SettlementServiceDep = Annotated[SettlementService, Depends(get_settlement_service)]
+
+
+def get_funding_service(db: FirestoreDep) -> FundingService:
+    """Works without a blockchain too: then only the application's status changes."""
+    try:
+        ledger = get_ledger_service()
+    except LedgerNotConfiguredError:
+        ledger = None
+    return FundingService(LoanApplicationFirestoreRepository(db), ledger)
+
+
+FundingServiceDep = Annotated[FundingService, Depends(get_funding_service)]

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canClaim, canRelease, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
+  canClaim, canRelease, canAssignUnderwriter, underwriterName, canRunAssessment, isRunning, decisionTone, tallyVotes, agentLabel, providerLabel,
   affordabilityRows, collateralRows, riskRows, riskFactors, breachedLimits,
-  canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage,
+  canDecide, decisionBlocker, suggestedDecision, conditionList, MAX_CONDITIONS, decisionErrorMessage, canFund, fundingErrorMessage,
   auditPackBlocker, auditPackFileName, auditPackErrorMessage,
 } from './assessment.js';
 
@@ -24,6 +24,20 @@ test('the claiming broker can release it until an underwriter is assigned', () =
   assert.equal(canRelease(claimed, 'another-broker'), false);
   assert.equal(canRelease({...claimed, bankOfficerId: OFFICER}, BROKER), false);
   assert.equal(canRelease({...claimed, status: 'Underwriter Approved'}, BROKER), false);
+});
+
+test('the claiming broker assigns the underwriter, and can change them until the decision', () => {
+  assert.equal(canAssignUnderwriter(claimed, BROKER), true);
+  assert.equal(canAssignUnderwriter({...claimed, status: 'AI Deliberated', bankOfficerId: OFFICER}, BROKER), true);
+  assert.equal(canAssignUnderwriter({...claimed, status: 'Underwriter Approved', bankOfficerId: OFFICER}, BROKER), false);
+  assert.equal(canAssignUnderwriter(claimed, 'another-broker'), false);
+  assert.equal(canAssignUnderwriter({...claimed, bankOfficerId: OFFICER}, OFFICER), false);
+  assert.equal(canAssignUnderwriter(unclaimed, undefined), false);
+});
+
+test('an underwriter without a name is shown by email', () => {
+  assert.equal(underwriterName({fullName: 'Orla Officer', email: 'orla@bank.example'}), 'Orla Officer');
+  assert.equal(underwriterName({fullName: null, email: 'orla@bank.example'}), 'orla@bank.example');
 });
 
 test('only the assigned broker or underwriter can run the AI committee, while the application is open', () => {
@@ -147,4 +161,17 @@ test('decision and audit pack errors explain what to do', () => {
   assert.equal(decisionErrorMessage({status: 0, message: 'AL-Core is unreachable.'}), 'AL-Core is unreachable.');
   assert.match(auditPackErrorMessage({status: 409}), /decision/);
   assert.match(auditPackErrorMessage({status: 500}), /could not be downloaded/);
+});
+
+test('only the assigned underwriter funds, and only an approved loan', () => {
+  const approved = {...claimed, bankOfficerId: OFFICER, status: 'Underwriter Approved'};
+  assert.equal(canFund(approved, OFFICER), true);
+  assert.equal(canFund(approved, BROKER), false);
+  assert.equal(canFund(approved, undefined), false);
+  for (const status of ['Applied', 'AI Deliberated', 'Funded', 'Closed']) assert.equal(canFund({...approved, status}, OFFICER), false);
+});
+
+test('a refused payout says why', () => {
+  assert.equal(fundingErrorMessage({status: 409, detail: 'Send the decision to the blockchain before marking the loan as funded'}), 'Send the decision to the blockchain before marking the loan as funded.');
+  assert.match(fundingErrorMessage({status: 503}), /not marked as funded/);
 });

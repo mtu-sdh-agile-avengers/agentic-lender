@@ -1,7 +1,21 @@
 import datetime
+from typing import Annotated
+
+from pydantic import Field, StringConstraints
 
 from src.blockchain.models import AuditCheckStatus
 from src.schemas import BaseSchema
+
+
+class FundingBody(BaseSchema):
+    """Body of `POST .../funding` (optional)."""
+
+    reference: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=140)
+        ]
+        | None
+    ) = Field(None, description="The bank's transfer reference", examples=["SEPA-1042"])
 
 
 class AuditCheckResponse(BaseSchema):

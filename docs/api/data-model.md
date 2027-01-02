@@ -324,6 +324,7 @@ final decision.
 | assessment_id          | str                         | ?   | core    | ID of the latest related document in assesments (see [assessments](#assessments))                                |
 | risk_tier              | RiskTier                    | ?   | ai      |  `low`, `medium`, `high`; derived from the latest assessment for filtering; null until assessed                  |
 | decision               | dict                        | ?   | client  | Underwriting officer final decision; null until made                                                             |
+| funding                | dict                        | ?   | client  | Payout of an approved loan: `amount`, `reference` (the bank's transfer reference or null), `funded_by`, `funded_at`; null until the officer marks the loan as funded. Written just before the status becomes `Funded`, and never changed by a retry |
 | chain                  | dict                        | ?   | core    | Pointers to what AL-Core wrote on the blockchain (see [chain](#chain)); null until the decision is settled       |
 | created_at             | datetime                    | x   | core    | Application creation time stamp                                                                                  |
 | updated_at             | datetime                    | x   | core    | Application details modification time stamp                                                                      |

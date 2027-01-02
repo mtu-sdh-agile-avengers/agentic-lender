@@ -156,6 +156,13 @@ class LoanChainResponse(BaseSchema):
         return value
 
 
+class LoanFundingResponse(BaseSchema):
+    amount: float
+    reference: str | None
+    funded_by: str
+    funded_at: datetime.datetime
+
+
 class LoanApplicationResponse(BaseSchema):
     loan_application_id: str
     borrower_id: str
@@ -181,6 +188,7 @@ class LoanApplicationResponse(BaseSchema):
     risk_tier: RiskTier | None
 
     decision: UnderwritingDecisionResponse | None
+    funding: LoanFundingResponse | None = None
     chain: LoanChainResponse | None = None
 
     created_at: datetime.datetime

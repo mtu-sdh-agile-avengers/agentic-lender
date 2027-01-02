@@ -577,7 +577,7 @@ button {
     flex-wrap: wrap
 }
 
-.toolbar select, .control-grid select, .control-grid input, .login-card input, .login-card select {
+.toolbar select, .assign-underwriter select, .control-grid select, .control-grid input, .login-card input, .login-card select {
     border: 1px solid var(--line);
     background: #fff;
     border-radius: 12px;
@@ -1835,6 +1835,7 @@ body {
 }
 
 .toolbar select,
+.assign-underwriter select,
 .control-grid select,
 .control-grid input,
 .login-card input,
@@ -1946,11 +1947,11 @@ tbody tr:hover {
 
 
 /* Dashboard refinements to more closely match the supplied visual reference */
-.top-actions .icon-btn[aria-label="Notifications"] {
+.bell .icon-btn {
     position: relative;
 }
 
-.top-actions .icon-btn[aria-label="Notifications"]::after {
+.bell .icon-btn.has-news::after {
     content: '';
     position: absolute;
     top: 6px;

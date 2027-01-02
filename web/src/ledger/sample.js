@@ -55,7 +55,7 @@ export const SAMPLE_STEPS = [
     state: 'Applied',
     title: 'The borrower applies',
     app: ['Bríd applies in AL Mobile.', 'Full record stored in Firestore.'],
-    chain: ['First block seals the record\'s SHA-256 fingerprint.', 'No names or amounts on-chain.'],
+    chain: ['First block seals the record\'s SHA-256 fingerprint.', 'No names or income on-chain.'],
   },
   {
     state: 'AI Deliberated',
@@ -67,7 +67,7 @@ export const SAMPLE_STEPS = [
     state: 'Underwriter Approved',
     title: 'The underwriter decides',
     app: ['Approved with two conditions.', 'Saved with the application.'],
-    chain: ['AL-Core writes the decision\'s SHA-256 to AuditRegistry.', 'The bank gets a LoanNote token.', 'Anyone can prove it wasn\'t edited.'],
+    chain: ['AL-Core writes the decision\'s SHA-256 to AuditRegistry.', 'The bank gets a LoanNote token with the amount, rate and term.', 'Anyone can prove it wasn\'t edited.'],
   },
   {
     state: 'Funded',

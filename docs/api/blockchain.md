@@ -13,7 +13,11 @@ Loan File ("Send decision to the blockchain"). AL-Core then:
 3. for an approval, mints a **LoanNote** (ERC-721) to the bank's wallet with the terms and the same hash;
 4. saves pointers to all of it in `loan_applications.chain` ([data-model.md](data-model.md#chain)).
 
-No personal data is on-chain: the application is `keccak256(loanApplicationId)`, people are `keccak256(salt:uid)`,
+After the bank has paid out the loan, the officer chooses "Mark as funded": AL-Core stores the payout details in
+`loan_applications.funding`, writes a `Funded` record with the SHA-256 of their snapshot, moves the LoanNote token to
+Funded and changes the application's status. AL-Core moves no money itself.
+
+The loan's amount, rate and term are readable in LoanNote. No personal data is on-chain: the application is `keccak256(loanApplicationId)`, people are `keccak256(salt:uid)`,
 documents are SHA-256 hashes. The contracts and how to deploy them: [chain/README.md](../../chain/README.md).
 
 ```mermaid
@@ -38,6 +42,7 @@ sequenceDiagram
 | method | path | who | answer |
 |---|---|---|---|
 | POST | `/api/v1/loan-applications/{id}/settlement` | the assigned bank officer | `LoanApplicationResponse` with `chain` |
+| POST | `/api/v1/loan-applications/{id}/funding` | the assigned bank officer | `LoanApplicationResponse`, status `Funded` |
 | GET | `/api/v1/loan-applications/{id}/settlement/verification` | anyone who may see the application | `SettlementVerificationResponse` |
 | GET | `/api/v1/loan-applications/{id}` | as before | now includes `chain` (null until settled) |
 | GET | `/health/dependencies` | anyone | now includes `blockchain`: node, chain ID, roles, balance |
@@ -48,13 +53,18 @@ not written twice and a note is not minted twice. Errors: `403` not a bank offic
 the transaction failed, `503` the ledger is not configured, the node cannot be reached, or AL-Core's wallet lacks a
 role.
 
+**POST .../funding** takes an optional `{"reference": "SEPA-1042"}`. It is safe to repeat: the payout details of the
+first attempt are kept, so its on-chain record is reused. `409` if the application is not approved or the decision is
+not on the blockchain yet, `502` / `503` as above (the status does not change then). Without a configured blockchain
+only the status changes.
+
 **GET .../settlement/verification** checks every record three ways:
 
 | field | what it is |
 |---|---|
 | `onChainHash` | the hash stored in AuditRegistry (null if the record is not on this chain) |
 | `storedHash` | SHA-256 of the snapshot text kept in Firestore |
-| `currentHash` | for decisions: SHA-256 of the snapshot **rebuilt from the record as it is now** |
+| `currentHash` | for decisions and payouts: SHA-256 of the snapshot **rebuilt from the record as it is now** |
 | `status` | `verified` (all three agree), `changed` (an edit after sealing: the decision, the terms, the assessment...), `missing` (not on the chain AL-Core is connected to, e.g. a restarted local chain) |
 
 ```json

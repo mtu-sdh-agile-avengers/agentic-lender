@@ -86,6 +86,21 @@ class UnderwritingDecisionModel(BaseModel):
     )
 
 
+class LoanFundingModel(BaseModel):
+    """Payout of an approved loan (`loan_applications.funding`), recorded by the assigned bank officer.
+
+    Written once, before the blockchain is called: its snapshot goes on-chain, so a retry has to
+    give the same text and hash.
+    """
+
+    amount: float
+    reference: str | None = None  # the bank's transfer reference
+    funded_by: str
+    funded_at: datetime.datetime = Field(
+        default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+
+
 class LoanApplicationModel(BaseModel):
     # state machine of allowed status transitions: from initial status -> to the list of allowed once
     _ALLOWED_TRANSITIONS: ClassVar[
@@ -135,6 +150,7 @@ class LoanApplicationModel(BaseModel):
     risk_tier: RiskTier | None = None
 
     decision: UnderwritingDecisionModel | None = None
+    funding: LoanFundingModel | None = None
 
     # pointers to on-chain data (tx hashes, token ID, audit records); set by POST .../settlement
     chain: LoanChainModel | None = None
@@ -368,6 +384,41 @@ class LoanApplicationModel(BaseModel):
             decided_at=now,
         )
         self.change_status_to(new_status, changed_by_id=bank_officer_id, at=now)
+
+    def start_funding(self, *, bank_officer_id: str, reference: str | None) -> None:
+        """Stores the payout details; the status changes in `finish_funding`, after the blockchain.
+
+        Raises:
+            LoanApplicationAccessError: if caller is not the assigned bank officer.
+            LoanApplicationStatusChangeError: if the application is not `Underwriter Approved`.
+        """
+        self._ensure_assignee(self.bank_officer_id, bank_officer_id)
+
+        if self.status != LoanApplicationStatus.UNDERWRITER_APPROVED:
+            raise LoanApplicationStatusChangeError(
+                self.status, LoanApplicationStatus.FUNDED
+            )
+
+        if self.funding is not None:
+            return  # a retry keeps the details of the first attempt (they may be on-chain already)
+
+        self.funding = LoanFundingModel(
+            amount=self.loan_amount,
+            reference=reference,
+            funded_by=bank_officer_id,
+        )
+        self.updated_at = _get_utc_now()
+
+    def finish_funding(self) -> None:
+        """Changes the status to `Funded`; does nothing if it already is."""
+        if self.status == LoanApplicationStatus.FUNDED:
+            return  # idempotent
+        if self.funding is None:
+            raise ValueError("start_funding() has to run first")
+
+        self.change_status_to(
+            LoanApplicationStatus.FUNDED, changed_by_id=self.funding.funded_by
+        )
 
     def withdraw(self, borrower_id: str) -> None:
         """Withdraws (cancels) current loan application before a decision is made (CLOSED).
